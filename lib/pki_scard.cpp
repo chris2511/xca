@@ -20,6 +20,10 @@
 
 #include <QThread>
 #include <QInputDialog>
+#include <QComboBox>
+#include <QIcon>
+#include <QPalette>
+#include <QPixmap>
 #include <QSharedPointer>
 
 #include <openssl/ec.h>
@@ -624,21 +628,46 @@ pk11_attr_data pki_scard::select_id(const pkcs11 &p11) const
 
 	QList<QStringList> fixed_ids = ti.fixed_ids();
 	if (fixed_ids.size() > 0) {
-		QMap<QString, unsigned long> map;
 		QStringList items;
-		for (QStringList item : fixed_ids) {
+		for (const QStringList &item : fixed_ids)
 			items << item[0];
-			map[item[0]] = item[1].toULong();
+
+		QInputDialog dialog;
+		dialog.setWindowTitle(XCA_TITLE);
+		dialog.setLabelText(tr("Select Slot of %1").arg(ti.model()));
+		dialog.setComboBoxItems(items);
+		dialog.setComboBoxEditable(false);
+		QComboBox *combo = dialog.findChild<QComboBox *>();
+		if (!combo)
+			throw errorEx(tr("Unable to initialize slot selection"));
+
+		const QIcon freeIcon(":/doneIco");
+		QPixmap placeholder(combo->iconSize());
+		placeholder.fill(Qt::transparent);
+		const QIcon usedIcon(placeholder);
+		combo->setCurrentIndex(-1);
+		for (int i = 0; i < fixed_ids.size(); ++i) {
+			pk11_attr_data id(CKA_ID);
+			pk11_attr_ulong class_att(CKA_CLASS, CKO_PUBLIC_KEY);
+			pk11_attlist atts(class_att);
+			id.setULong(fixed_ids[i][1].toULong());
+			atts << id;
+
+			bool found = !p11.objectList(atts).isEmpty();
+			combo->setItemIcon(i, found ? usedIcon : freeIcon);
+			if (found)
+				combo->setItemData(i, combo->palette().brush(
+					QPalette::Disabled, QPalette::Text),
+					Qt::ForegroundRole);
+			combo->setItemData(i, found ? tr("Used") : tr("Free"),
+						Qt::ToolTipRole);
+			qDebug() << "YUBI Fixed ID:" << i << items[i] << combo->currentIndex() << found;
+			if (combo->currentIndex() == -1 && !found)
+				combo->setCurrentIndex(i);
 		}
-		/* Qt can return the initial item even when the dialog is
-		 * rejected. An empty errorEx unwinds both callers silently. */
-		bool accepted = false;
-		QString idname = QInputDialog::getItem(nullptr, XCA_TITLE,
-			tr("Select Slot of %1").arg(ti.model()),
-			items, 0, false, &accepted);
-		if (!accepted || !map.contains(idname))
+		if (dialog.exec() != QDialog::Accepted || combo->currentIndex() < 0)
 			throw errorEx();
-		new_id.setULong(map[idname]);
+		new_id.setULong(fixed_ids[combo->currentIndex()][1].toULong());
 	} else {
 		new_id = p11.findUniqueID(CKO_PUBLIC_KEY);
 	}
