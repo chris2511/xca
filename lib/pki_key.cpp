@@ -396,12 +396,12 @@ QList<int> pki_key::possibleHashNids()
 			nids += allSha2 + allSha3;
 			break;
 #ifdef EVP_PKEY_ED25519
-			case EVP_PKEY_ED25519:
-				nids << NID_undef;
-				break;
+		case EVP_PKEY_ED25519:
+			nids << NID_undef;
+			break;
 #endif
 #endif
-			default:
+		default:
 			/* ML-DSA and SLH-DSA are signed without a digest.
 			 * The NID_undef entry is mandatory, because callers
 			 * (digest::adjust()) require a non-empty result. */
