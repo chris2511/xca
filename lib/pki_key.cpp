@@ -414,11 +414,20 @@ QList<int> pki_key::possibleHashNids()
 
 bool pki_key::compare(const pki_base *ref) const
 {
-	const pki_key *kref = (pki_key *)ref;
+	const pki_key *kref = (const pki_key *)ref;
 
+	if (!kref || !kref->key || !key)
+		return false;
 	if (kref->getKeyType() != getKeyType())
 		return false;
-	if (!kref || !kref->key || !key)
+	/* Provider based keys (ML-DSA, ML-KEM, SLH-DSA) have no
+	 * legacy EVP_PKEY_id and all report EVP_PKEY_KEYMGMT.
+	 * Distinguish them by their algorithm name, otherwise
+	 * EVP_PKEY_cmp() raises "different key types" and
+	 * pki_openssl_error() throws an exception. */
+	if (getKeyType() <= 0 &&
+	    kref->getKeyTypeString().compare(getKeyTypeString(),
+					     Qt::CaseInsensitive))
 		return false;
 
 	int r = EVP_PKEY_eq(key, kref->key);
