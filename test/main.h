@@ -42,6 +42,7 @@ class test_main: public QObject
 	void pqcClipboardPem();
 	void pqcOutputFormats();
 	void pqcSeedFormatSelection();
+	void compareKeys();
 
   public:
 	template <class T> static T *findWindow(const QString &name)
