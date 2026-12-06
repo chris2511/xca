@@ -309,7 +309,7 @@ elseif(WIN32)
         ${CMAKE_BINARY_DIR}/libstdc++-6.dll
         ${CMAKE_BINARY_DIR}/libwinpthread-1.dll
         ${SYSTEM32}/vcruntime140.dll
-        ${OPENSSL_ROOT_DIR}/bin/libcrypto-3-x64.dll
+        ${OPENSSL_ROOT_DIR}/bin/libcrypto-${OPENSSL_VERSION_MAJOR}-x64.dll
       DESTINATION ${RUNTIME_DEST}
   )
   install(CODE "execute_process(COMMAND cmake -E chdir \${CMAKE_INSTALL_PREFIX} tar cvf ${RUNTIME_DEST}.zip --format=zip -- ${RUNTIME_DEST})")
