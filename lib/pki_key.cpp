@@ -16,6 +16,9 @@
 
 #include <openssl/rand.h>
 #include <openssl/pem.h>
+#include <openssl/params.h>
+#include <openssl/core_names.h>
+#include <openssl/param_build.h>
 
 builtin_curves builtinCurves;
 keyjob keyjob::defaultjob;
@@ -113,8 +116,7 @@ QString pki_key::getJWKcrv() const
 	const char *name = nullptr;
 #ifndef OPENSSL_NO_EC
 	if (getKeyType() == EVP_PKEY_EC) {
-		const EC_KEY *ec = EVP_PKEY_get0_EC_KEY(key);
-		int nid = EC_GROUP_get_curve_name(EC_KEY_get0_group(ec));
+		int nid = ecParamNid();
 		switch (nid) {
 		case NID_X9_62_prime256v1:
 		case NID_secp384r1:
@@ -130,38 +132,36 @@ QString pki_key::getJWKcrv() const
 	return QString(name);
 }
 
+QString pki_key::base64UrlEncodeParam(const EVP_PKEY *pkey,
+			const char *param, int bits) const
+{
+	BIGNUM *bn = nullptr;
+	QString ret;
+	if (EVP_PKEY_get_bn_param(pkey, param, &bn) > 0)
+		ret = base64UrlEncode(bn, bits);
+	if(bn)
+		BN_free(bn);
+	return ret;
+}
+
 void pki_key::fillJWK(QJsonObject &json, const pki_export *) const
 {
 	json["kid"] = getIntName();
 
 	switch (getKeyType()) {
 	case EVP_PKEY_RSA: {
-		const RSA *rsa = EVP_PKEY_get0_RSA(key);
-		Q_CHECK_PTR(rsa);
-		const BIGNUM *n, *e;
-		RSA_get0_key(rsa, &n, &e, NULL);
-		json["n"] = base64UrlEncode(n);
-		json["e"] = base64UrlEncode(e);
+		json["n"] = base64UrlEncodeParam(key, OSSL_PKEY_PARAM_RSA_N);
+		json["e"] = base64UrlEncodeParam(key, OSSL_PKEY_PARAM_RSA_E);
 		json["kty"] = "RSA";
 		break;
 		}
 #ifndef OPENSSL_NO_EC
 	case EVP_PKEY_EC: {
-		const EC_KEY *ec = EVP_PKEY_get0_EC_KEY(key);
-		BIGNUM *x = BN_new(), *y = BN_new();
-		Q_CHECK_PTR(x);
-		Q_CHECK_PTR(y);
-		if (EC_POINT_get_affine_coordinates_GFp(EC_KEY_get0_group(ec),
-			EC_KEY_get0_public_key(ec), x, y, NULL))
-		{
-			int bits = EVP_PKEY_bits(key);
-			json["x"] = base64UrlEncode(x, bits);
-			json["y"] = base64UrlEncode(y, bits);
-			json["kty"] = "EC";
-			json["crv"] = getJWKcrv();
-		}
-		BN_free(x);
-		BN_free(y);
+		int bits = EVP_PKEY_bits(key);
+		json["x"] = base64UrlEncodeParam(key, OSSL_PKEY_PARAM_EC_PUB_X, bits);
+		json["y"] = base64UrlEncodeParam(key, OSSL_PKEY_PARAM_EC_PUB_Y, bits);
+		json["kty"] = "EC";
+		json["crv"] = getJWKcrv();
 		break;
 		}
 #endif
@@ -170,19 +170,6 @@ void pki_key::fillJWK(QJsonObject &json, const pki_export *) const
 
 QString pki_key::length() const
 {
-	bool dsa_unset = false;
-
-	if (getKeyType() == EVP_PKEY_DSA) {
-		const BIGNUM *p = NULL;
-		const DSA *dsa = EVP_PKEY_get0_DSA(key);
-		if (dsa)
-			DSA_get0_pqg(dsa, &p, NULL, NULL);
-		dsa_unset = p == NULL;
-	}
-
-	if (dsa_unset)
-		return QString("???");
-
 	return QString("%1 bit").arg(EVP_PKEY_bits(key));
 }
 
@@ -269,83 +256,13 @@ int pki_key::getKeyType() const
 	return EVP_PKEY_id(key);
 }
 
-QString pki_key::modulus() const
-{
-	if (getKeyType() == EVP_PKEY_RSA) {
-		const BIGNUM *n = NULL;
-
-		const RSA *rsa = EVP_PKEY_get0_RSA(key);
-		RSA_get0_key(rsa, &n, NULL, NULL);
-		return BN2QString(n);
-	}
-	return QString();
-}
-
-QString pki_key::pubEx() const
-{
-	if (getKeyType() == EVP_PKEY_RSA) {
-		const BIGNUM *e = NULL;
-		const RSA *rsa = EVP_PKEY_get0_RSA(key);
-		RSA_get0_key(rsa, NULL, &e, NULL);
-		return BN2QString(e);
-	}
-	return QString();
-}
-
-QString pki_key::subprime() const
-{
-	if (getKeyType() == EVP_PKEY_DSA) {
-		const BIGNUM *q = NULL;
-		const DSA *dsa = EVP_PKEY_get0_DSA(key);
-		if (dsa)
-			DSA_get0_pqg(dsa, NULL, &q, NULL);
-		return BN2QString(q);
-	}
-	return QString();
-}
-
-QString pki_key::pubkey() const
-{
-	if (getKeyType() == EVP_PKEY_DSA) {
-		const BIGNUM *pubkey = NULL;
-		const DSA *dsa = EVP_PKEY_get0_DSA(key);
-		if (dsa)
-			DSA_get0_key(dsa, &pubkey, NULL);
-		return BN2QString(pubkey);
-	}
-	return QString();
-}
 #ifndef OPENSSL_NO_EC
 int pki_key::ecParamNid() const
 {
-	const EC_KEY *ec;
-
-	if (getKeyType() != EVP_PKEY_EC)
+	char gname[80];
+	if (EVP_PKEY_get_group_name(key, gname, sizeof gname, nullptr) <= 0)
 		return NID_undef;
-	ec = EVP_PKEY_get0_EC_KEY(key);
-	return EC_GROUP_get_curve_name(EC_KEY_get0_group(ec));
-}
-
-BIGNUM *pki_key::ecPubKeyBN() const
-{
-	if (getKeyType() != EVP_PKEY_EC)
-		return NULL;
-
-	const EC_KEY *ec = EVP_PKEY_get0_EC_KEY(key);
-	return EC_POINT_point2bn(EC_KEY_get0_group(ec),
-				 EC_KEY_get0_public_key(ec),
-				 EC_KEY_get_conv_form(ec), NULL, NULL);
-}
-
-QString pki_key::ecPubKey() const
-{
-	QString pub;
-	BIGNUM *pub_key = ecPubKeyBN();
-	if (pub_key) {
-		pub = BN2QString(pub_key);
-		BN_free(pub_key);
-	}
-	return pub;
+	return OBJ_txt2nid(gname);
 }
 
 #ifdef EVP_PKEY_ED25519
@@ -427,7 +344,7 @@ bool pki_key::compare(const pki_base *ref) const
 	if (!kref || !kref->key || !key)
 		return false;
 
-	int r = EVP_PKEY_cmp(key, kref->key);
+	int r = EVP_PKEY_eq(key, kref->key);
 	pki_openssl_error();
 	return r == 1;
 }
@@ -445,13 +362,34 @@ void pki_key::writePublic(XFile &file, bool pem) const
 	file.write(b);
 }
 
-QString pki_key::BN2QString(const BIGNUM *bn) const
+QString pki_key::BignumParamQString(const char *param_name) const
 {
-	QByteArray hex, ba = BioByteArray(bn);
-	for(int i = 0; i<ba.size(); i += 16)
-		hex += ba.mid(i, 16).toHex(':') + '\n';
-	hex.chop(1);
-	return QString::fromLatin1(hex);
+	BIGNUM *bn = BignumParam(param_name);
+	QString ret = toHexBlock(BioByteArray(bn));
+	if(bn)
+		BN_free(bn);
+	return ret;
+}
+
+BIGNUM *pki_key::BignumParam(const char *param_name) const
+{
+	BIGNUM *bn = nullptr;
+	EVP_PKEY_get_bn_param(key, param_name, &bn);
+	if (pki_ign_openssl_error())
+		qWarning() << QString("BignumParam %1 failed").arg(param_name);
+	pki_openssl_error();
+	return bn;
+}
+
+QByteArray pki_key::QByteArrayParam(const char *param) const
+{
+		QByteArray ba;
+		size_t buflen = 0;
+		EVP_PKEY_get_octet_string_param(key, param, nullptr, 0, &buflen);
+		ba.resize(buflen);
+		EVP_PKEY_get_octet_string_param(key, param,
+			(unsigned char*)ba.data(), ba.size(), nullptr);
+		return ba;
 }
 
 QVariant pki_key::column_data(const dbheader *hd) const
@@ -602,6 +540,7 @@ EVP_PKEY *pki_key::load_ssh2_key(const QByteArray &b)
 	QStringList sl;
 	EVP_PKEY *pk = NULL;
 	QByteArray ba(b);
+	int keytype = -1;
 
 #if (QT_VERSION >= QT_VERSION_CHECK(5, 14, 0))
 	sl = QString(ba).split(" ", Qt::SkipEmptyParts);
@@ -611,54 +550,43 @@ EVP_PKEY *pki_key::load_ssh2_key(const QByteArray &b)
 	if (sl.size() < 2)
 		return NULL;
 
+	// OSSL_PARAM_BLD references the data until the params are built
+	QByteArray point;
+	QMap<const char *, BIGNUM*> params;
+	QSharedPointer<OSSL_PARAM_BLD> bld(OSSL_PARAM_BLD_new(),
+				OSSL_PARAM_BLD_free);
+	Q_CHECK_PTR(bld.get());
+
 	ba = QByteArray::fromBase64(sl[1].toLatin1());
 	if (sl[0].startsWith("ssh-rsa")) {
+		keytype = EVP_PKEY_RSA;
 		ssh_key_check_chunk(&ba, "ssh-rsa");
 
-		BIGNUM *e = ssh_key_data2bn(&ba);
-		BIGNUM *n = ssh_key_data2bn(&ba);
-
-		RSA *rsa = RSA_new();
-		Q_CHECK_PTR(rsa);
-		RSA_set0_key(rsa, n, e, NULL);
-		pk = EVP_PKEY_new();
-		Q_CHECK_PTR(pk);
-		EVP_PKEY_assign_RSA(pk, rsa);
+		params[OSSL_PKEY_PARAM_RSA_E] = ssh_key_data2bn(&ba);
+		params[OSSL_PKEY_PARAM_RSA_N] = ssh_key_data2bn(&ba);
 	} else if (sl[0].startsWith("ssh-dss")) {
+		keytype = EVP_PKEY_DSA;
 		ssh_key_check_chunk(&ba, "ssh-dss");
-		BIGNUM *p = ssh_key_data2bn(&ba);
-		BIGNUM *q = ssh_key_data2bn(&ba);
-		BIGNUM *g = ssh_key_data2bn(&ba);
-		BIGNUM *pubkey = ssh_key_data2bn(&ba);
-		DSA *dsa = DSA_new();
-		Q_CHECK_PTR(dsa);
 
-		DSA_set0_pqg(dsa, p, q, g);
-		DSA_set0_key(dsa, pubkey, NULL);
+		params[OSSL_PKEY_PARAM_FFC_P] = ssh_key_data2bn(&ba);
+		params[OSSL_PKEY_PARAM_FFC_Q] = ssh_key_data2bn(&ba);
+		params[OSSL_PKEY_PARAM_FFC_G] = ssh_key_data2bn(&ba);
+		params[OSSL_PKEY_PARAM_PUB_KEY] = ssh_key_data2bn(&ba);
 
-		pk = EVP_PKEY_new();
-		Q_CHECK_PTR(pk);
-		EVP_PKEY_assign_DSA(pk, dsa);
 #ifndef OPENSSL_NO_EC
 	} else if (sl[0].startsWith("ecdsa-sha2-nistp256")) {
-		EC_KEY *ec;
+		keytype = EVP_PKEY_EC;
 
 		/* Skip "ecdsa-sha2..." */
 		ssh_key_check_chunk(&ba, "ecdsa-sha2-nistp256");
 		ssh_key_check_chunk(&ba, "nistp256");
-		BIGNUM *bn = ssh_key_data2bn(&ba);
 
-		ec = EC_KEY_new_by_curve_name(NID_X9_62_prime256v1);
-		Q_CHECK_PTR(ec);
-		EC_KEY_set_asn1_flag(ec, OPENSSL_EC_NAMED_CURVE);
-		EC_KEY_set_public_key(ec, EC_POINT_bn2point(
-					EC_KEY_get0_group(ec), bn, NULL, NULL));
-		BN_free(bn);
-		pki_openssl_error();
+		point = ssh_key_next_chunk(&ba);
+		OSSL_PARAM_BLD_push_octet_string(bld.get(), OSSL_PKEY_PARAM_PUB_KEY,
+					point.constData(), point.size());
+		OSSL_PARAM_BLD_push_utf8_string(bld.get(), OSSL_PKEY_PARAM_GROUP_NAME,
+					OBJ_nid2sn(NID_X9_62_prime256v1), 0);
 
-		pk = EVP_PKEY_new();
-		Q_CHECK_PTR(pk);
-		EVP_PKEY_assign_EC_KEY(pk, ec);
 #ifdef EVP_PKEY_ED25519
 	} else if (sl[0].startsWith("ssh-ed25519")) {
 		ssh_key_check_chunk(&ba, "ssh-ed25519");
@@ -671,9 +599,35 @@ EVP_PKEY *pki_key::load_ssh2_key(const QByteArray &b)
 	} else {
 		throw errorEx(tr("Unexpected SSH2 content: '%1'").arg(sl[0]));
 	}
+	if (!pk)
+		pk = fromParamData(bld, params, keytype);
+
 	if (sl.size() > 2 && pk)
 		setComment(sl[2].section('\n', 0, 0));
 
+	return pk;
+}
+
+EVP_PKEY *pki_key::fromParamData(QSharedPointer<OSSL_PARAM_BLD> bld,
+		const QMap<const char *, BIGNUM*> &params, int keytype) const
+{
+	EVP_PKEY *pk = nullptr;
+	EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_id(keytype, nullptr);
+	Q_CHECK_PTR(ctx);
+	pki_openssl_error();
+	if (EVP_PKEY_fromdata_init(ctx) <= 0)
+		return nullptr;
+	for (auto i = params.cbegin(), end = params.cend(); i != end; ++i) {
+		OSSL_PARAM_BLD_push_BN(bld.get(), i.key(), i.value());
+		qDebug() << qPrintable(i.key()) << ": "
+				<< BioByteArray(i.value()).qstring();
+	}
+	OSSL_PARAM *pa = OSSL_PARAM_BLD_to_param(bld.get());
+	EVP_PKEY_fromdata(ctx, &pk, EVP_PKEY_KEYPAIR, pa);
+	OSSL_PARAM_free(pa);
+	for (auto i = params.cbegin(), end = params.cend(); i != end; ++i)
+		BN_free(i.value());
+	pki_openssl_error();
 	return pk;
 }
 
@@ -693,6 +647,17 @@ void pki_key::ssh_key_QBA2data(const QByteArray &ba, QByteArray *data) const
 void pki_key::ssh_key_bn2data(const BIGNUM *bn, QByteArray *data) const
 {
 	ssh_key_QBA2data(BioByteArray(bn), data);
+}
+
+void pki_key::ssh_key_bn2dataParam(const EVP_PKEY *pkey, const char *param,
+				QByteArray *data) const
+{
+	BIGNUM *bn = nullptr;
+	if (EVP_PKEY_get_bn_param(pkey, param, &bn) > 0)
+		ssh_key_QBA2data(BioByteArray(bn), data);
+	if (bn)
+		BN_free(bn);
+	pki_openssl_error();
 }
 
 bool pki_key::SSH2_compatible() const
@@ -719,27 +684,16 @@ QByteArray pki_key::SSH2publicQByteArray(bool raw) const
 	case EVP_PKEY_RSA:
 		txt = "ssh-rsa";
 		ssh_key_QBA2data(txt, &data);
-		{
-			const RSA *rsa = EVP_PKEY_get0_RSA(key);
-			const BIGNUM *n, *e;
-			RSA_get0_key(rsa, &n, &e, NULL);
-			ssh_key_bn2data(e, &data);
-			ssh_key_bn2data(n, &data);
-		}
+		ssh_key_bn2dataParam(key, OSSL_PKEY_PARAM_RSA_E, &data);
+		ssh_key_bn2dataParam(key, OSSL_PKEY_PARAM_RSA_N, &data);
 		break;
 	case EVP_PKEY_DSA:
 		txt = "ssh-dss";
 		ssh_key_QBA2data(txt, &data);
-		{
-			const DSA *dsa = EVP_PKEY_get0_DSA(key);
-			const BIGNUM *p, *q, *g, *pubkey;
-			DSA_get0_pqg(dsa, &p, &q, &g);
-			DSA_get0_key(dsa, &pubkey, NULL);
-			ssh_key_bn2data(p, &data);
-			ssh_key_bn2data(q, &data);
-			ssh_key_bn2data(g, &data);
-			ssh_key_bn2data(pubkey, &data);
-		}
+		ssh_key_bn2dataParam(key, OSSL_PKEY_PARAM_FFC_P, &data);
+		ssh_key_bn2dataParam(key, OSSL_PKEY_PARAM_FFC_Q, &data);
+		ssh_key_bn2dataParam(key, OSSL_PKEY_PARAM_FFC_G, &data);
+		ssh_key_bn2dataParam(key, OSSL_PKEY_PARAM_PUB_KEY, &data);
 		break;
 #ifndef OPENSSL_NO_EC
 	case EVP_PKEY_EC:
@@ -749,12 +703,7 @@ QByteArray pki_key::SSH2publicQByteArray(bool raw) const
 		txt = "ecdsa-sha2-nistp256";
 		ssh_key_QBA2data(txt, &data);
 		ssh_key_QBA2data("nistp256", &data);
-		{
-			BIGNUM *bn = ecPubKeyBN();
-			ssh_key_bn2data(bn, &data);
-			BN_free(bn);
-		}
-		pki_openssl_error();
+		ssh_key_QBA2data(QByteArrayParam(OSSL_PKEY_PARAM_PUB_KEY), &data);
 		break;
 #ifdef EVP_PKEY_ED25519
 	case EVP_PKEY_ED25519:
@@ -787,7 +736,7 @@ void pki_key::writeSSH2public(XFile &file) const
 bool pki_key::verify(EVP_PKEY *pkey) const
 {
 #ifndef LIBRESSL_VERSION_NUMBER
-	EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new(pkey, NULL);
+	EVP_PKEY_CTX *ctx = EVP_PKEY_CTX_new_from_pkey(nullptr, pkey, nullptr);
 	Q_CHECK_PTR(ctx);
 	int verify = EVP_PKEY_public_check(ctx);
 	EVP_PKEY_CTX_free(ctx);

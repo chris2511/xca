@@ -33,6 +33,8 @@ class test_main: public QObject
 	void cleanup();
 	void newKey();
 	void importPEM();
+	void importExplicitEC_data();
+	void importExplicitEC();
 	void exportFormat();
 	void revoke();
 	void testValidity();

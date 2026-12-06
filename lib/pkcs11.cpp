@@ -5,6 +5,11 @@
  * All rights reserved.
  */
 
+/* I will replace the ENGINE code by a PROVIDER in the future.
+ * Suppress deprecation warnings for now in this file.
+ */
+#define OPENSSL_SUPPRESS_DEPRECATED 1
+
 #include "pkcs11_lib.h"
 #include "pkcs11.h"
 #include "pk11_attribute.h"
@@ -824,11 +829,7 @@ static int eng_finish(ENGINE *e)
 	return 1;
 }
 
-#if (OPENSSL_VERSION_NUMBER >= 0x30000000L)
 static int eng_pmeth_copy(EVP_PKEY_CTX *dst, const EVP_PKEY_CTX *src)
-#else
-static int eng_pmeth_copy(EVP_PKEY_CTX *dst, EVP_PKEY_CTX *src)
-#endif
 {
 	void *p = EVP_PKEY_CTX_get_app_data((EVP_PKEY_CTX *)src);
 	EVP_PKEY_CTX_set_app_data(dst,  p);

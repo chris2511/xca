@@ -53,6 +53,9 @@ if(APPLE)
   if(matchres EQUAL -1)
     unset(APPLE_DEVELOPER_CERT)
   endif()
+  if (CMAKE_BUILD_TYPE MATCHES "Debug|RelWithDebInfo")
+    unset(APPLE_DEVELOPER_CERT)
+  endif()
 endif()
 
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
@@ -64,7 +67,7 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC_SEARCH_PATHS "${PROJECT_SOURCE_DIR}/ui")
 set(CMAKE_AUTOUIC ON)
-add_compile_definitions(OPENSSL_SUPPRESS_DEPRECATED QT_MESSAGELOGCONTEXT)
+add_compile_definitions(QT_MESSAGELOGCONTEXT)
 
 add_compile_options(-Wall -Wextra -Wno-unknown-pragmas)
 if (ADDRESS_SANITIZER)
@@ -88,11 +91,6 @@ add_executable(xcaexport ${PROJECT_BINARY_DIR}/local.h)
 
 include_directories(${PROJECT_BINARY_DIR} ${PROJECT_SOURCE_DIR})
 
-if (NOT OPENSSL_VERSION)
-  # Educated guess
-  set(OPENSSL_VERSION 3.0.0)
-endif()
-
 if (APPLE)
   execute_process(COMMAND brew --prefix OUTPUT_STRIP_TRAILING_WHITESPACE
                   OUTPUT_VARIABLE BREW_PREFIX ERROR_QUIET)
@@ -104,16 +102,15 @@ elseif(WIN32)
   if (NOT CMAKE_PREFIX_PATH)
     set(CMAKE_PREFIX_PATH $ENV{UserProfile} $ENV{PROGRAMFILES}/OpenSSL-Win64)
   endif()
-  if (OPENSSL_VERSION VERSION_GREATER_EQUAL 3.0.0)
-    set(OPENSSL_LIBRARY_MAJOR "3")
-  else()
-    set(OPENSSL_LIBRARY_MAJOR "1_1")
-  endif()
   file(TO_CMAKE_PATH $ENV{WINDIR}/system32 SYSTEM32)
 endif()
 
 set(QTFIXEDVERSION Qt6 Qt5 CACHE STRING "Force a specific QT version 'Qt5' or 'Qt6'")
 find_package(OpenSSL REQUIRED)
+# Silence OpenSSL-4.1 deprecations, but keep the OpenSSL-3 ones
+if(OPENSSL_VERSION VERSION_GREATER_EQUAL 4.0)
+  add_compile_definitions(OPENSSL_API_COMPAT=0x40000000L)
+endif()
 find_package(QT NAMES ${QTFIXEDVERSION} REQUIRED COMPONENTS Core)
 set(QT Qt${QT_VERSION_MAJOR})
 find_package(${QT} REQUIRED COMPONENTS Core Widgets Sql Help LinguistTools)
@@ -124,6 +121,11 @@ if (${QT_VERSION} VERSION_LESS 5.10.0)
   message(FATAL_ERROR "Qt-${QT_VERSION} not supported, please use at least Qt-5.10.1")
 endif()
 message(STATUS "Using ${QT} with version ${QT_VERSION}")
+
+# Handle deprecation warnings
+add_compile_definitions(QT_DISABLE_DEPRECATED_UP_TO=0x050A00)
+add_compile_definitions(QT_WARN_DEPRECATED_UP_TO=0x050A00)
+message (STATUS "Force compatibility up to QT 5.10.0")
 
 get_target_property(qmake_executable ${QT}::qmake IMPORTED_LOCATION)
 get_filename_component(_qt_bin_dir "${qmake_executable}" DIRECTORY)
@@ -220,6 +222,15 @@ if(APPLE)
   find_program(MACDEPLOYQT_EXECUTABLE macdeployqt HINTS ${_qt_bin_dir})
   find_program(INSTALL_NAME_TOOL install_name_tool HINTS ${_qt_bin_dir})
 
+  # DWARF stays in the object files on macOS; create the dSYM before
+  # macdeployqt modifies the binary so debuggers find line information
+  if (CMAKE_BUILD_TYPE MATCHES "Debug|RelWithDebInfo")
+    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+      COMMAND dsymutil $<TARGET_FILE:${PROJECT_NAME}>
+          -o $<TARGET_BUNDLE_DIR:${PROJECT_NAME}>.dSYM
+      COMMENT "Generating dSYM ..."
+    )
+  endif()
   add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
     COMMAND ${MACDEPLOYQT_EXECUTABLE} $<TARGET_FILE_DIR:${PROJECT_NAME}>/../..
         -always-overwrite ${APPSTORE}
@@ -298,7 +309,7 @@ elseif(WIN32)
         ${CMAKE_BINARY_DIR}/libstdc++-6.dll
         ${CMAKE_BINARY_DIR}/libwinpthread-1.dll
         ${SYSTEM32}/vcruntime140.dll
-        ${OPENSSL_ROOT_DIR}/bin/libcrypto-${OPENSSL_LIBRARY_MAJOR}-x64.dll
+        ${OPENSSL_ROOT_DIR}/bin/libcrypto-${OPENSSL_VERSION_MAJOR}-x64.dll
       DESTINATION ${RUNTIME_DEST}
   )
   install(CODE "execute_process(COMMAND cmake -E chdir \${CMAKE_INSTALL_PREFIX} tar cvf ${RUNTIME_DEST}.zip --format=zip -- ${RUNTIME_DEST})")

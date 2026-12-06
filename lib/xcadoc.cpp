@@ -18,8 +18,16 @@ int main(int argc, char *argv[])
 	}
 	if (argc > 2) {
 		QFile f(argv[2]);
-		f.open(QIODevice::WriteOnly);
-		f.write(doc);
+		if (!f.open(QIODevice::WriteOnly)) {
+			qWarning() << QString("Could not open %1: %2")
+					.arg(argv[2], f.errorString());
+			return EXIT_FAILURE;
+		}
+		if (f.write(doc) != doc.size()) {
+			qWarning() << QString("Could not write %1: %2")
+					.arg(argv[2], f.errorString());
+			return EXIT_FAILURE;
+		}
 		f.close();
 	} else {
 		QTextStream out(stdout);

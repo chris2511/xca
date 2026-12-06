@@ -9,10 +9,10 @@ env:
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
-
         os: [ ubuntu, macos, windows ]
-        qt: [ "5.15.2", "6.6.2" ]
+        qt: [ "5.15.2", "6.10.1" ]
 
         include:
         - os: ubuntu
@@ -25,6 +25,9 @@ jobs:
         - os: macos
           generator: Unix Makefiles
           openssl_root: /opt/homebrew/opt/openssl
+          compiler_option: >-
+            -DCMAKE_OSX_ARCHITECTURES=arm64
+            -DCMAKE_OSX_DEPLOYMENT_TARGET="13.0"
           artifact: build/xca-*.dmg
           host: mac
           runs: macos-latest
@@ -32,6 +35,9 @@ jobs:
         - os: windows
           generator: MinGW Makefiles
           openssl_root: D:\msys2\msys64\mingw64
+          compiler_option: >-
+            -DCMAKE_CXX_COMPILER="${env:MSYS}/msys64/mingw64/bin/g++.exe"
+            -DCMAKE_MAKE_PROGRAM="${env:MSYS}/msys64/mingw64/bin/mingw32-make.exe"
           artifact: |
              build/xca-*.msi
              build/xca-portable-*.zip
@@ -40,11 +46,11 @@ jobs:
         - os: windows
           qt: "5.15.2"
           winarch: win64_mingw81
-          runs: windows-2019
+          runs: windows-2022
 
         exclude:
         - os: windows
-          qt: "6.6.2"
+          qt: "6.10.1"
 
         - os: macos
           qt: "5.15.2"
@@ -74,7 +80,12 @@ jobs:
       with:
         location: ${{env.MSYS}}
         msystem: mingw64
-        install: mingw-w64-x86_64-openssl openssl-devel base-devel mingw-w64-x86_64-gcc
+        install: mingw-w64-x86_64-openssl openssl-devel base-devel mingw-w64-x86_64-gcc mingw-w64-x86_64-make
+
+    - name: Add Windows toolchain to PATH
+      if: matrix.os == 'windows'
+      shell: pwsh
+      run: '"${env:MSYS}/msys64/mingw64/bin" >> $env:GITHUB_PATH'
 
     - name: Brew install OpenSSL
       if: matrix.os == 'macos'
@@ -86,9 +97,13 @@ jobs:
         fetch-depth: 0
 
     - name: Configure
-      # No YAML Multiline mechanism (>, |, \, >-, >+2 whatever) works as expected
-      # Give up. Live with the long line
-      run: cmake -B ${{github.workspace}}/build -G "${{matrix.generator}}" -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DOPENSSL_ROOT_DIR=${{matrix.openssl_root}} --warn-uninitialized -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET="10.15"
+      run: >-
+        cmake -B ${{github.workspace}}/build
+        -G "${{matrix.generator}}"
+        ${{matrix.compiler_option}}
+        -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}}
+        -DOPENSSL_ROOT_DIR=${{matrix.openssl_root}}
+        --warn-uninitialized
 
     - name: Build
       run: cmake --build ${{github.workspace}}/build -j 5 -v
@@ -105,7 +120,7 @@ jobs:
       # See https://cmake.org/cmake/help/latest/manual/ctest.1.html for more detail
       run: |
         cmake --build ${{github.workspace}}/build -t tests
-        ctest --test-dir ${{github.workspace}}/build -L console
+        ctest --test-dir ${{github.workspace}}/build -L console --output-on-failure
 
     - name: Install
       if: matrix.os != 'windows'

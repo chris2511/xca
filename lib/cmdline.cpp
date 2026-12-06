@@ -66,8 +66,11 @@ static Passwd acquire_password(QString source)
 	} else if (source.startsWith("fd:")) {
 		int fd = source.mid(3).toInt();
 		QFile f;
-		f.open(fd, QIODevice::ReadOnly);
-		pass = f.readLine(128).trimmed();
+		if (!f.open(fd, QIODevice::ReadOnly))
+			console_write(stdout, QString("Failed to open fd:%1 for reading\n")
+				.arg(fd).toUtf8());
+		else
+			pass = f.readLine(128).trimmed();
 	}
 	return pass;
 }

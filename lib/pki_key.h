@@ -180,7 +180,6 @@ class pki_key: public pki_base
 		int key_size;
 		bool isPub;
 		EVP_PKEY *key;
-		QString BN2QString(const BIGNUM *bn) const;
 		QByteArray SSH2publicQByteArray(bool raw=false) const;
 		QByteArray X509_PUBKEY_public_key() const;
 		QByteArray PEM_comment() const;
@@ -192,6 +191,8 @@ class pki_key: public pki_base
 		void ssh_key_QBA2data(const QByteArray &ba,
 					QByteArray *data) const;
 		void ssh_key_bn2data(const BIGNUM *bn, QByteArray *data) const;
+		EVP_PKEY *fromParamData(QSharedPointer<OSSL_PARAM_BLD> bld,
+			const QMap<const char *, BIGNUM*> &params, int keytype) const;
 
 	private:
 		mutable int useCount; // usage counter
@@ -243,17 +244,18 @@ class pki_key: public pki_base
 		bool pem(BioByteArray &);
 		virtual bool pem(BioByteArray &b, const pki_export *xport);
 		QVariant column_data(const dbheader *hd) const;
-		QString modulus() const;
-		QString pubEx() const;
-		QString subprime() const;
-		QString pubkey() const;
+		QString base64UrlEncodeParam(const EVP_PKEY *pkey,
+						const char *param, int bits = 0) const;
+		void ssh_key_bn2dataParam(const EVP_PKEY *pkey, const char *param,
+						QByteArray *data) const;
+		QString BignumParamQString(const char *param_name) const;
+		BIGNUM *BignumParam(const char *param_name) const;
+		QByteArray QByteArrayParam(const char *param) const;
 
 #ifndef OPENSSL_NO_EC
 		int ecParamNid() const;
-		QString ecPubKey() const;
 		QByteArray ed25519PubKey() const;
 		QByteArray ed25519PrivKey(const EVP_PKEY *pkey) const;
-		BIGNUM *ecPubKeyBN() const;
 #endif
 		void d2i(QByteArray &ba);
 		void d2i_old(QByteArray &ba, int type);

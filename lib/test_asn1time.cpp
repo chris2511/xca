@@ -53,19 +53,23 @@ void test_asn1time::output()
 	QCOMPARE(a.toPlainUTC(), "191125153015Z");
 
 #if !defined(Q_OS_WIN32)
+	auto normalizedPretty = [&a]() {
+		QString text = a.toPretty();
+		// Qt's time-zone backends use either GMT or UTC for this zone.
+		if (text.endsWith(" GMT")) {
+			text.chop(3);
+			text += "UTC";
+		}
+		return text;
+	};
 	a.setTimeZone(QTimeZone("UTC"));
-	#if (QT_VERSION >= QT_VERSION_CHECK(6, 7, 0))
-		#define UTC "GMT"
-	#else
-		#define UTC "UTC"
-	#endif
-	QCOMPARE(a.toPretty(), "Monday, 25 November 2019 15:30:15 " UTC);
+	QCOMPARE(normalizedPretty(), "Monday, 25 November 2019 15:30:15 UTC");
 
 	a.setTimeZone(QTimeZone("Europe/Berlin"));
-	QCOMPARE(a.toPretty(), "Monday, 25 November 2019 14:30:15 " UTC);
+	QCOMPARE(normalizedPretty(), "Monday, 25 November 2019 14:30:15 UTC");
 
 	a.setTimeZone(QTimeZone("UTC+07:00"));
-	QCOMPARE(a.toPretty(), "Monday, 25 November 2019 08:30:15 " UTC);
+	QCOMPARE(normalizedPretty(), "Monday, 25 November 2019 08:30:15 UTC");
 #endif
 }
 

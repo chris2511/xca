@@ -292,28 +292,12 @@ void database_model::dump_database(const QString &dirname) const
 		model->dump(dirname);
 }
 
-static QString defaultdb()
-{
-	return getUserSettingsDir() + "/defaultdb";
-}
-
 QString database_model::get_default_db() const
 {
 	if (QSqlDatabase::database().isOpen())
 		return QString();
 
-	QFile inputFile(defaultdb());
-	if (!inputFile.open(QIODevice::ReadOnly))
-		return QString();
-
-	char buf[2048];
-	int ret = inputFile.readLine(buf, sizeof buf);
-	if (ret < 1)
-		return 0;
-
-	inputFile.close();
-
-	QString dbfile = QString::fromUtf8(QByteArray(buf, ret)).trimmed();
+	QString dbfile = GlobalSettings().value("defaultdb").toString();
 
 	if (QFile::exists(dbfile) || isRemoteDB(dbfile))
 		return dbfile;
@@ -322,20 +306,10 @@ QString database_model::get_default_db() const
 
 void database_model::as_default_database(const QString &db)
 {
-	QFile file(defaultdb());
-
-	if (db.isEmpty()) {
-		file.remove();
-		return;
-	}
-
-	if (file.open(QIODevice::ReadWrite | QIODevice::Truncate)) {
-		QByteArray ba = isRemoteDB(db) ?
-			db.toUtf8() : relativePath(db).toUtf8();
-		file.write(ba + '\n');
-		/* write() failed? Harmless. Only inconvenient */
-	}
-	file.close();
+	if (db.isEmpty())
+		GlobalSettings().remove("defaultdb");
+	else
+		GlobalSettings().setValue("defaultdb", db);
 }
 
 database_model::~database_model()
@@ -409,21 +383,26 @@ void database_model::openRemoteDatabase(const QString &connName,
 	db.setUserName(params["user"]);
 	db.setPassword(pass);
 
-	const QStringList sql_opt_files = {
-		QString("%1-%2.options").arg(db.driverName()).arg(params["host"]),
-		QString("%1.options").arg(db.driverName())
+	const QStringList sql_opt_sections = {
+		QString("%1-%2").arg(db.driverName()).arg(params["host"]),
+		QString("%1").arg(db.driverName())
 	};
-	for (const QString &file : sql_opt_files) {
-		QString path = getUserSettingsDir() + "/" + file;
-		qDebug() << "TRYING" << path;
-		XFile f(getUserSettingsDir() + "/" + file);
-		if (f.exists() && f.open_read()) {
-			qDebug() << "READING" << file;
-			QString opts = f.readAll();
-			db.setConnectOptions(opts);
-			break;
+	QSettings s = GlobalSettings();
+	for (const QString &section : sql_opt_sections) {
+		QStringList options;
+		s.beginGroup(section);
+		QStringList keys = s.childKeys();
+		qDebug() << "TRYING" << section << "Entries:" << keys.size();
+		if (!keys.isEmpty()) {
+			for (const QString &key : keys) {
+				QString value = s.value(key).toString();
+				qDebug() << "KEY" << key << value;
+				if (!value.isEmpty())
+					options << QString("%1=%2").arg(key).arg(value);
+			}
 		}
-		f.close();
+		s.endGroup();
+		db.setConnectOptions(options.join(";"));
 	}
 	QString envvar(QString("XCA_%1_OPTIONS").arg(db.driverName()));
 	const char *opts = getenv(envvar.toLatin1());
