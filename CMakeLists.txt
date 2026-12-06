@@ -53,6 +53,9 @@ if(APPLE)
   if(matchres EQUAL -1)
     unset(APPLE_DEVELOPER_CERT)
   endif()
+  if (CMAKE_BUILD_TYPE MATCHES "Debug|RelWithDebInfo")
+    unset(APPLE_DEVELOPER_CERT)
+  endif()
 endif()
 
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
@@ -215,6 +218,15 @@ if(APPLE)
   find_program(MACDEPLOYQT_EXECUTABLE macdeployqt HINTS ${_qt_bin_dir})
   find_program(INSTALL_NAME_TOOL install_name_tool HINTS ${_qt_bin_dir})
 
+  # DWARF stays in the object files on macOS; create the dSYM before
+  # macdeployqt modifies the binary so debuggers find line information
+  if (CMAKE_BUILD_TYPE MATCHES "Debug|RelWithDebInfo")
+    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+      COMMAND dsymutil $<TARGET_FILE:${PROJECT_NAME}>
+          -o $<TARGET_BUNDLE_DIR:${PROJECT_NAME}>.dSYM
+      COMMENT "Generating dSYM ..."
+    )
+  endif()
   add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
     COMMAND ${MACDEPLOYQT_EXECUTABLE} $<TARGET_FILE_DIR:${PROJECT_NAME}>/../..
         -always-overwrite ${APPSTORE}
