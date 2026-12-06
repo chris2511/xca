@@ -107,6 +107,10 @@ endif()
 
 set(QTFIXEDVERSION Qt6 Qt5 CACHE STRING "Force a specific QT version 'Qt5' or 'Qt6'")
 find_package(OpenSSL REQUIRED)
+# Silence OpenSSL-4.1 deprecations, but keep the OpenSSL-3 ones
+if(OPENSSL_VERSION VERSION_GREATER_EQUAL 4.0)
+  add_compile_definitions(OPENSSL_API_COMPAT=0x40000000L)
+endif()
 find_package(QT NAMES ${QTFIXEDVERSION} REQUIRED COMPONENTS Core)
 set(QT Qt${QT_VERSION_MAJOR})
 find_package(${QT} REQUIRED COMPONENTS Core Widgets Sql Help LinguistTools)
