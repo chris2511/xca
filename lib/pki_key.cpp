@@ -550,6 +550,8 @@ EVP_PKEY *pki_key::load_ssh2_key(const QByteArray &b)
 	if (sl.size() < 2)
 		return NULL;
 
+	// OSSL_PARAM_BLD references the data until the params are built
+	QByteArray point;
 	QMap<const char *, BIGNUM*> params;
 	QSharedPointer<OSSL_PARAM_BLD> bld(OSSL_PARAM_BLD_new(),
 				OSSL_PARAM_BLD_free);
@@ -579,7 +581,9 @@ EVP_PKEY *pki_key::load_ssh2_key(const QByteArray &b)
 		ssh_key_check_chunk(&ba, "ecdsa-sha2-nistp256");
 		ssh_key_check_chunk(&ba, "nistp256");
 
-		params[OSSL_PKEY_PARAM_PUB_KEY] = ssh_key_data2bn(&ba);
+		point = ssh_key_next_chunk(&ba);
+		OSSL_PARAM_BLD_push_octet_string(bld.get(), OSSL_PKEY_PARAM_PUB_KEY,
+					point.constData(), point.size());
 		OSSL_PARAM_BLD_push_utf8_string(bld.get(), OSSL_PKEY_PARAM_GROUP_NAME,
 					OBJ_nid2sn(NID_X9_62_prime256v1), 0);
 
