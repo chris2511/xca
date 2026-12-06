@@ -5,6 +5,11 @@
  * All rights reserved.
  */
 
+/* I will replace the ENGINE code by a PROVIDER in the future.
+ * Suppress deprecation warnings for now in this file.
+ */
+#define OPENSSL_SUPPRESS_DEPRECATED 1
+
 #include "pkcs11_lib.h"
 #include "pkcs11.h"
 #include "pk11_attribute.h"
