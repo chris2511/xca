@@ -218,6 +218,40 @@ void pki_evp::fromPEMbyteArray(const QByteArray &ba, const QString &name)
 	set_EVP_PKEY(pkey, name);
 }
 
+static void search_ec_oid(EVP_PKEY *pkey)
+{
+#ifndef OPENSSL_NO_EC
+	if (!EVP_PKEY_is_a(pkey, "EC"))
+		return;
+
+	char encoding[32];
+	if (!EVP_PKEY_get_utf8_string_param(pkey, OSSL_PKEY_PARAM_EC_ENCODING,
+			encoding, sizeof encoding, nullptr)) {
+		openssl_error();
+		throw errorEx("Unable to read EC parameter encoding");
+	}
+	if (QString::fromLatin1(encoding) != OSSL_PKEY_EC_ENCODING_EXPLICIT)
+		return;
+
+	OSSL_PARAM *params = nullptr;
+	if (!EVP_PKEY_todata(pkey, EVP_PKEY_KEY_PARAMETERS, &params)) {
+		openssl_error();
+		throw errorEx("Unable to read EC parameters");
+	}
+	QSharedPointer<OSSL_PARAM> data(params, OSSL_PARAM_free);
+	// OpenSSL exports a group name if it recognized the explicit parameters.
+	if (!OSSL_PARAM_locate_const(data.get(), OSSL_PKEY_PARAM_GROUP_NAME))
+		return;
+	if (!EVP_PKEY_set_utf8_string_param(pkey, OSSL_PKEY_PARAM_EC_ENCODING,
+			OSSL_PKEY_EC_ENCODING_GROUP)) {
+		openssl_error();
+		throw errorEx("Unable to set named EC parameter encoding");
+	}
+#else
+	(void)pkey;
+#endif
+}
+
 void pki_evp::set_EVP_PKEY(EVP_PKEY *pkey, QString name)
 {
 	if (!pkey)
@@ -231,6 +265,7 @@ void pki_evp::set_EVP_PKEY(EVP_PKEY *pkey, QString name)
 		EVP_PKEY_free(key);
 	key = pkey;
 	isPub = !EVP_PKEY_isPrivKey(key);
+	search_ec_oid(key);
 	if (!isPub)
 		bogusEncryptKey();
 
