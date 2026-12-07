@@ -101,8 +101,15 @@ void pki_evp::generate(const keyjob &task)
 	Q_CHECK_PTR(ctx);
 	EVP_PKEY_CTX_set_app_data(ctx, &progress);
 
+	/* The key generation has to be initialized before the key
+	 * parameters can be set. Since OpenSSL 3.5 the control commands
+	 * fail with "command not supported" on an uninitialized context
+	 * and a repeated EVP_PKEY_keygen_init() resets the parameters
+	 * to their defaults. Therefore every branch initializes the
+	 * key generation itself. */
 	switch (task.ktype.type) {
 	case EVP_PKEY_RSA:
+		EVP_PKEY_keygen_init(ctx);
 		EVP_PKEY_CTX_set_rsa_keygen_bits(ctx, task.size);
 		break;
 	case EVP_PKEY_DSA:
@@ -112,6 +119,7 @@ void pki_evp::generate(const keyjob &task)
 
 		EVP_PKEY_CTX_free(ctx);
 		ctx = EVP_PKEY_CTX_new_from_pkey(NULL, param_key, NULL);
+		EVP_PKEY_keygen_init(ctx);
 		break;
 #ifndef OPENSSL_NO_EC
 	case EVP_PKEY_EC:
@@ -120,9 +128,11 @@ void pki_evp::generate(const keyjob &task)
 		EVP_PKEY_generate(ctx, &param_key);
 		EVP_PKEY_CTX_free(ctx);
 		ctx = EVP_PKEY_CTX_new_from_pkey(NULL, param_key, NULL);
+		EVP_PKEY_keygen_init(ctx);
 		break;
 	case EVP_PKEY_ED25519:
 		// ED25519 and ED448 need no extra treatment
+		EVP_PKEY_keygen_init(ctx);
 		break;
 #endif
 	default:
@@ -134,10 +144,10 @@ void pki_evp::generate(const keyjob &task)
 		ctx = EVP_PKEY_CTX_new_from_name(NULL,
 				task.ktype.name.toLatin1().constData(), NULL);
 		Q_CHECK_PTR(ctx);
+		EVP_PKEY_keygen_init(ctx);
 		break;
 	}
 	EVP_PKEY *pkey = nullptr;
-	EVP_PKEY_keygen_init(ctx);
 	EVP_PKEY_keygen(ctx, &pkey);
 	EVP_PKEY_CTX_free(ctx);
 	isPub = false;
