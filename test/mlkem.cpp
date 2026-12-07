@@ -562,8 +562,9 @@ void test_main::pqcSeedFormatSelection()
 							rsaDer.size());
 	QVERIFY2(!rsap8, "traditional RSA DER is not a PKCS#8 structure");
 	rsap = (const unsigned char *)rsaDer.constData();
-	RSA *rsaKey = d2i_RSAPrivateKey(NULL, &rsap, rsaDer.size());
+	EVP_PKEY *rsaKey = d2i_PrivateKey(EVP_PKEY_RSA, NULL, &rsap, rsaDer.size());
 	QVERIFY2(rsaKey, "traditional RSA DER must be a PKCS#1 structure");
-	RSA_free(rsaKey);
+	QVERIFY2(EVP_PKEY_id(rsaKey) == EVP_PKEY_RSA, "traditional RSA DER must be a PKCS#1 structure");
+	EVP_PKEY_free(rsaKey);
 #endif
 }
