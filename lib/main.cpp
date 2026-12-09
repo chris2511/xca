@@ -9,6 +9,7 @@
 
 #include <QDir>
 #include <QDebug>
+#include <QPalette>
 
 #include "widgets/MainWindow.h"
 #include "ui_MainWindow.h"
@@ -114,6 +115,25 @@ int main(int argc, char *argv[])
 		/* On windows, always instantiate a GUI app */
 		coreApp = gui = new XcaApplication(argc, argv);
 		is_gui_app = true;
+
+		// Allow user to override the system theme (light/dark)
+		// Setting "theme" in settings.ini: "system" (default), "light", or "dark"
+		QString theme = GlobalSettings().value("theme").toString();
+		if (theme == "light") {
+			gui->setPalette(QPalette());
+		} else if (theme == "dark") {
+			QPalette darkPal = gui->palette();
+			darkPal.setColor(QPalette::Window, QColor(53, 53, 53));
+			darkPal.setColor(QPalette::WindowText, Qt::white);
+			darkPal.setColor(QPalette::Base, QColor(35, 35, 35));
+			darkPal.setColor(QPalette::AlternateBase, QColor(53, 53, 53));
+			darkPal.setColor(QPalette::Text, Qt::white);
+			darkPal.setColor(QPalette::Button, QColor(53, 53, 53));
+			darkPal.setColor(QPalette::ButtonText, Qt::white);
+			darkPal.setColor(QPalette::Highlight, QColor(42, 130, 218));
+			darkPal.setColor(QPalette::HighlightedText, Qt::black);
+			gui->setPalette(darkPal);
+		}
 	}
 
 	QString path;
