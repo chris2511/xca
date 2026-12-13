@@ -42,6 +42,8 @@ struct p11tok {
 	CK_FUNCTION_LIST_PTR fl;
 	CK_SESSION_HANDLE session;
 	CK_OBJECT_HANDLE object;
+	/* Close the session in p11_key_free() */
+	int own_session;
 };
 
 struct p11key {
@@ -71,7 +73,12 @@ static void *p11_key_new(void *)
 
 static void p11_key_free(void *keydata)
 {
-	OPENSSL_free(keydata);
+	p11key *k = (p11key *)keydata;
+
+	if (k->tok.own_session && k->tok.fl &&
+			k->tok.session != CK_INVALID_HANDLE)
+		k->tok.fl->C_CloseSession(k->tok.session);
+	OPENSSL_free(k);
 }
 
 
@@ -502,7 +509,7 @@ static OSSL_LIB_CTX *p11_libctx()
 /* Create a provider-native ED25519 EVP_PKEY bound to a PKCS#11 object. */
 EVP_PKEY *pkcs11_provider_key(const unsigned char *pub, size_t publen,
 			CK_FUNCTION_LIST_PTR fl, CK_SESSION_HANDLE session,
-			CK_OBJECT_HANDLE object)
+			CK_OBJECT_HANDLE object, bool own_session)
 {
 	EVP_PKEY *evp = NULL;
 	EVP_PKEY_CTX *kctx = NULL;
@@ -514,9 +521,11 @@ EVP_PKEY *pkcs11_provider_key(const unsigned char *pub, size_t publen,
 		ERR_raise(ERR_LIB_PROV, ERR_R_INTERNAL_ERROR);
 		return NULL;
 	}
+	memset(&tok, 0, sizeof tok);
 	tok.fl = fl;
 	tok.session = session;
 	tok.object = object;
+	tok.own_session = own_session;
 
 	params[0] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY,
 				(void *)pub, publen);
