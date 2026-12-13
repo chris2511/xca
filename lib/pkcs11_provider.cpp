@@ -25,6 +25,7 @@
 #include <openssl/evp.h>
 #include <openssl/err.h>
 #include <cstring>
+#include <cstdint>
 #include "opensc-pkcs11.h"
 
 /* Private OSSL_PARAM carrying the PKCS#11 context at key import */
@@ -51,6 +52,11 @@ struct p11key {
 
 struct p11sigctx {
 	p11key *key;
+	/* Message accumulated by digest_sign_update(), signed by
+	 * digest_sign_final() with a single C_Sign call. */
+	unsigned char *msg;
+	size_t len;
+	size_t cap;
 };
 
 /* ---------------- keymgmt ---------------- */
@@ -218,7 +224,10 @@ static void *p11_sig_newctx(void *, const char *)
 
 static void p11_sig_freectx(void *sigctx)
 {
-	OPENSSL_free(sigctx);
+	p11sigctx *ctx = (p11sigctx *)sigctx;
+
+	OPENSSL_free(ctx->msg);
+	OPENSSL_free(ctx);
 }
 
 
@@ -227,8 +236,20 @@ static void *p11_sig_dupctx(void *sigctx)
 	p11sigctx *src = (p11sigctx *)sigctx;
 	p11sigctx *dst = (p11sigctx *)OPENSSL_zalloc(sizeof *dst);
 
-	if (dst)
-		*dst = *src;
+	if (!dst)
+		return NULL;
+	*dst = *src;
+	dst->msg = NULL;
+	dst->cap = 0;
+	if (src->len) {
+		dst->msg = (unsigned char *)OPENSSL_memdup(src->msg,
+					src->len);
+		if (!dst->msg) {
+			OPENSSL_free(dst);
+			return NULL;
+		}
+		dst->cap = src->len;
+	}
 	return dst;
 }
 
@@ -249,6 +270,7 @@ static int p11_sig_digest_sign_init(void *sigctx, const char *mdname,
 		return 0;
 	}
 	ctx->key = (p11key *)provkey;
+	ctx->len = 0;
 	return ctx->key != NULL && ctx->key->publen != 0;
 }
 
@@ -303,6 +325,60 @@ static int p11_sig_digest_sign(void *sigctx, unsigned char *sig,
 }
 
 
+static int p11_sig_digest_sign_update(void *sigctx,
+			const unsigned char *data, size_t datalen)
+{
+	p11sigctx *ctx = (p11sigctx *)sigctx;
+	unsigned char *buf;
+	size_t cap;
+
+	if (ctx == NULL || (data == NULL && datalen != 0)) {
+		ERR_raise(ERR_LIB_PROV, ERR_R_PASSED_NULL_PARAMETER);
+		return 0;
+	}
+	if (datalen > SIZE_MAX - ctx->len) {
+		ERR_raise(ERR_LIB_PROV, ERR_R_INTERNAL_ERROR);
+		return 0;
+	}
+	if (datalen == 0)
+		return 1;
+	if (ctx->len + datalen > ctx->cap) {
+		cap = ctx->cap ? ctx->cap : 256;
+		while (cap < ctx->len + datalen) {
+			if (cap > SIZE_MAX / 2) {
+				cap = ctx->len + datalen;
+				break;
+			}
+			cap *= 2;
+		}
+		buf = (unsigned char *)OPENSSL_realloc(ctx->msg, cap);
+		if (buf == NULL) {
+			ERR_raise(ERR_LIB_PROV, ERR_R_MALLOC_FAILURE);
+			return 0;
+		}
+		ctx->msg = buf;
+		ctx->cap = cap;
+	}
+	memcpy(ctx->msg + ctx->len, data, datalen);
+	ctx->len += datalen;
+	return 1;
+}
+
+
+static int p11_sig_digest_sign_final(void *sigctx, unsigned char *sig,
+			size_t *siglen, size_t sigsize)
+{
+	p11sigctx *ctx = (p11sigctx *)sigctx;
+
+	if (ctx == NULL) {
+		ERR_raise(ERR_LIB_PROV, ERR_R_PASSED_NULL_PARAMETER);
+		return 0;
+	}
+	return p11_sig_digest_sign(ctx, sig, siglen, sigsize,
+				ctx->msg, ctx->len);
+}
+
+
 static int p11_sig_get_ctx_params(void *sigctx, OSSL_PARAM out[])
 {
 	OSSL_PARAM *p;
@@ -338,6 +414,10 @@ static const OSSL_DISPATCH p11_sig_functions[] = {
 	{ OSSL_FUNC_SIGNATURE_DIGEST_SIGN_INIT,
 		(void (*)(void))p11_sig_digest_sign_init },
 	{ OSSL_FUNC_SIGNATURE_DIGEST_SIGN, (void (*)(void))p11_sig_digest_sign },
+	{ OSSL_FUNC_SIGNATURE_DIGEST_SIGN_UPDATE,
+		(void (*)(void))p11_sig_digest_sign_update },
+	{ OSSL_FUNC_SIGNATURE_DIGEST_SIGN_FINAL,
+		(void (*)(void))p11_sig_digest_sign_final },
 	{ OSSL_FUNC_SIGNATURE_GET_CTX_PARAMS,
 		(void (*)(void))p11_sig_get_ctx_params },
 	{ OSSL_FUNC_SIGNATURE_GETTABLE_CTX_PARAMS,
