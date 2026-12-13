@@ -1009,9 +1009,16 @@ EVP_PKEY *pkcs11::getPrivateKey(EVP_PKEY *pub, CK_OBJECT_HANDLE obj)
 		}
 		p11obj = obj;
 		evp = pkcs11_provider_key(pubkey, len, p11slot.lib->ptr(),
-					session, obj);
-		openssl_error();
+					session, obj, true);
 		OPENSSL_free(pubkey);
+		if (evp) {
+			/* The provider key owns the session and closes it
+			 * when it is freed: this object is not referenced
+			 * by the key and can go away. */
+			session = CK_INVALID_HANDLE;
+			delete this;
+		}
+		openssl_error();
 #else
 #if OPENSSL_VERSION_NUMBER < 0x40000000L
 		if (ENGINE_get_ex_data(e, eng_idx))

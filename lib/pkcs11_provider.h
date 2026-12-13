@@ -30,11 +30,15 @@
  * streaming EVP_DigestSignUpdate()/EVP_DigestSignFinal() pair (used by
  * PKCS7_sign()) are supported; streamed input is buffered and signed
  * with a single C_Sign call. The provider key keeps the PKCS#11
- * session and object handles it was created with — the session must
- * outlive the key. */
+ * session and object handles it was created with.
+ *
+ * With own_session = true the key owns the session and closes it
+ * (C_CloseSession) when it is freed; the caller must not close or reuse
+ * it afterwards. On failure NULL is returned and the session is left
+ * untouched. Without the flag the session must outlive the key. */
 EVP_PKEY *pkcs11_provider_key(const unsigned char *pub, size_t publen,
 			CK_FUNCTION_LIST_PTR fl, CK_SESSION_HANDLE session,
-			CK_OBJECT_HANDLE object);
+			CK_OBJECT_HANDLE object, bool own_session = false);
 
 #endif /* XCA_HAS_PROVIDERS */
 #endif

@@ -177,6 +177,43 @@ int main()
 		printf("streaming sign (Update/Final) matches one-shot: OK\n");
 	}
 
+	/* session ownership: a key created with own_session = true closes
+	 * the token session when it is freed; the plain key must leave its
+	 * shared session open. */
+	{
+		CK_SESSION_HANDLE osess;
+		CK_SESSION_INFO sinfo;
+		CK_RV rv;
+
+		if (fl->C_OpenSession(slots[0],
+				CKF_SERIAL_SESSION | CKF_RW_SESSION,
+				NULL, NULL, &osess) != CKR_OK)
+			ckfail("C_OpenSession(owned)", CKR_GENERAL_ERROR);
+		EVP_PKEY *opk = pkcs11_provider_key(raw, rawlen, fl, osess,
+					obj, true);
+		if (!opk) {
+			fprintf(stderr, "owned provider key creation FAILED\n");
+			return 1;
+		}
+		if (fl->C_GetSessionInfo(osess, &sinfo) != CKR_OK) {
+			fprintf(stderr, "owned session is not open\n");
+			return 1;
+		}
+		EVP_PKEY_free(opk);
+		rv = fl->C_GetSessionInfo(osess, &sinfo);
+		if (rv != CKR_SESSION_HANDLE_INVALID) {
+			fprintf(stderr,
+				"owned session NOT closed on free (rv=0x%lX)\n",
+				(unsigned long)rv);
+			return 1;
+		}
+		if (fl->C_GetSessionInfo(sess, &sinfo) != CKR_OK) {
+			fprintf(stderr, "shared session was closed\n");
+			return 1;
+		}
+		printf("owned key closes its session on free, shared session stays open: OK\n");
+	}
+
 	/* tamper check */
 	sig[0] ^= 0xff;
 	EVP_DigestVerifyInit(vctx = EVP_MD_CTX_new(), NULL, NULL, NULL, spk);
