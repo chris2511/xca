@@ -314,6 +314,10 @@ static int p11_sig_digest_sign(void *sigctx, unsigned char *sig,
 				(unsigned long)rv);
 		return 0;
 	}
+	/* Some tokens (SoftHSM 2.7) reject a NULL data pointer even for a
+	 * zero-length message; always pass a valid pointer. */
+	if (tbslen == 0)
+		tbs = (const unsigned char *)"";
 	rv = t->fl->C_Sign(t->session, (CK_BYTE *)tbs, (CK_ULONG)tbslen,
 				buf, &size);
 	if (rv != CKR_OK) {

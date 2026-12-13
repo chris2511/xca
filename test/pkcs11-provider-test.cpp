@@ -177,6 +177,53 @@ int main()
 		printf("streaming sign (Update/Final) matches one-shot: OK\n");
 	}
 
+	/* an empty message must sign and verify through both paths: some
+	 * tokens (SoftHSM 2.7) reject a NULL data pointer even with a zero
+	 * length, which is what a streamed empty message produces. */
+	{
+		unsigned char esig[64], fsig[64];
+		size_t elen = 0, flen = 0;
+		EVP_MD_CTX *ectx = EVP_MD_CTX_new();
+		int ok = EVP_DigestSignInit(ectx, NULL, NULL, NULL, pk) > 0 &&
+			EVP_DigestSign(ectx, NULL, &elen,
+				(const unsigned char *)"", 0) > 0 &&
+			EVP_DigestSign(ectx, esig, &elen,
+				(const unsigned char *)"", 0) > 0;
+		EVP_MD_CTX_free(ectx);
+		if (!ok) {
+			fprintf(stderr, "empty one-shot signing FAILED\n");
+			ERR_print_errors_fp(stderr);
+			return 1;
+		}
+		ectx = EVP_MD_CTX_new();
+		int fok = EVP_DigestSignInit(ectx, NULL, NULL, NULL, pk) > 0 &&
+			EVP_DigestSignFinal(ectx, NULL, &flen) > 0 &&
+			EVP_DigestSignFinal(ectx, fsig, &flen) > 0;
+		EVP_MD_CTX_free(ectx);
+		if (!fok) {
+			fprintf(stderr, "empty streaming signing FAILED\n");
+			ERR_print_errors_fp(stderr);
+			return 1;
+		}
+		if (elen != 64 || flen != 64) {
+			fprintf(stderr, "empty message signature lengths %zu/%zu\n",
+				elen, flen);
+			return 1;
+		}
+		EVP_DigestVerifyInit(vctx = EVP_MD_CTX_new(), NULL, NULL, NULL, spk);
+		int ev = EVP_DigestVerify(vctx, esig, elen,
+				(const unsigned char *)"", 0);
+		EVP_DigestVerifyInit(vctx, NULL, NULL, NULL, spk);
+		int fv = EVP_DigestVerify(vctx, fsig, flen,
+				(const unsigned char *)"", 0);
+		EVP_MD_CTX_free(vctx);
+		if (ev != 1 || fv != 1) {
+			fprintf(stderr, "empty message signatures do not verify\n");
+			return 1;
+		}
+		printf("empty message signs and verifies on both paths: OK\n");
+	}
+
 	/* session ownership: a key created with own_session = true closes
 	 * the token session when it is freed; the plain key must leave its
 	 * shared session open. */
