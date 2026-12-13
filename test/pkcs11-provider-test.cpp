@@ -152,6 +152,31 @@ int main()
 		v == 1 ? "OK" : (v == 0 ? "MISMATCH" : "ERROR"));
 	EVP_MD_CTX_free(vctx);
 
+	/* streaming signing, as used by PKCS7_sign(): EVP_DigestSignUpdate()
+	 * + EVP_DigestSignFinal() must give the same signature as the
+	 * one-shot EVP_DigestSign() over the same message. */
+	{
+		EVP_MD_CTX *uctx = EVP_MD_CTX_new();
+		unsigned char usig[64];
+		size_t ulen = 0;
+		int ok = EVP_DigestSignInit(uctx, NULL, NULL, NULL, pk) > 0 &&
+			EVP_DigestSignUpdate(uctx, msg, 6) > 0 &&
+			EVP_DigestSignUpdate(uctx, msg + 6, strlen(msg) - 6) > 0 &&
+			EVP_DigestSignFinal(uctx, NULL, &ulen) > 0 &&
+			EVP_DigestSignFinal(uctx, usig, &ulen) > 0;
+		EVP_MD_CTX_free(uctx);
+		if (!ok) {
+			fprintf(stderr, "streaming DigestSign FAILED\n");
+			ERR_print_errors_fp(stderr);
+			return 1;
+		}
+		if (ulen != siglen || memcmp(usig, sig, siglen) != 0) {
+			fprintf(stderr, "streaming signature DIFFERS from one-shot\n");
+			return 1;
+		}
+		printf("streaming sign (Update/Final) matches one-shot: OK\n");
+	}
+
 	/* tamper check */
 	sig[0] ^= 0xff;
 	EVP_DigestVerifyInit(vctx = EVP_MD_CTX_new(), NULL, NULL, NULL, spk);

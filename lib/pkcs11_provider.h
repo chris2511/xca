@@ -26,10 +26,12 @@
  * are performed by the token (C_Sign with CKM_EDDSA). Returns NULL on
  * failure; the caller owns the returned key.
  *
- * Only the one-shot EVP_DigestSign() is supported (no streaming
- * update/final); this is what X509_sign() uses. The provider key keeps
- * the PKCS#11 session and object handles it was created with — the
- * session must outlive the key. */
+ * Both the one-shot EVP_DigestSign() (used by X509_sign()) and the
+ * streaming EVP_DigestSignUpdate()/EVP_DigestSignFinal() pair (used by
+ * PKCS7_sign()) are supported; streamed input is buffered and signed
+ * with a single C_Sign call. The provider key keeps the PKCS#11
+ * session and object handles it was created with — the session must
+ * outlive the key. */
 EVP_PKEY *pkcs11_provider_key(const unsigned char *pub, size_t publen,
 			CK_FUNCTION_LIST_PTR fl, CK_SESSION_HANDLE session,
 			CK_OBJECT_HANDLE object);
