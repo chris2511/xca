@@ -473,7 +473,7 @@ void pki_scard::store_token(const slotid &slot, EVP_PKEY *pkey)
 	}
 
 	if (!p11.tokenLoginForModification())
-		throw errorEx(tr("PIN input aborted"));
+		throw errorEx();
 
 	try {
 		p11.createObject(pub_atts);
@@ -630,11 +630,15 @@ pk11_attr_data pki_scard::select_id(const pkcs11 &p11) const
 			items << item[0];
 			map[item[0]] = item[1].toULong();
 		}
+		/* Qt can return the initial item even when the dialog is
+		 * rejected. An empty errorEx unwinds both callers silently. */
+		bool accepted = false;
 		QString idname = QInputDialog::getItem(nullptr, XCA_TITLE,
 			tr("Select Slot of %1").arg(ti.model()),
-			items, 0, false);
-		if (map.contains(idname))
-			new_id.setULong(map[idname]);
+			items, 0, false, &accepted);
+		if (!accepted || !map.contains(idname))
+			throw errorEx();
+		new_id.setULong(map[idname]);
 	} else {
 		new_id = p11.findUniqueID(CKO_PUBLIC_KEY);
 	}
@@ -652,7 +656,7 @@ void pki_scard::generate(const keyjob &task)
 	pk11_attr_data new_id = select_id(p11);
 
 	if (!p11.tokenLoginForModification())
-		return;
+		throw errorEx();
 
 	XcaProgress progress;
 	keygenThread kt(task, getIntName(), &p11, new_id);
