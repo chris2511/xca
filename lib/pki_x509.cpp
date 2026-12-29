@@ -245,7 +245,10 @@ pki_x509::~pki_x509()
 	if (cert) {
 		X509_free(cert);
 	}
-	pki_openssl_error();
+	/* A destructor must never throw: pki_openssl_error() raises an
+	 * errorEx, which would terminate the whole application. Just
+	 * discard whatever OpenSSL left behind. */
+	ign_openssl_error();
 }
 
 void pki_x509::init()
@@ -348,12 +351,19 @@ bool pki_x509::importTaKey(const QByteArray &takey)
 				<< QString::fromLatin1(existing_takey.toHex()).left(6);
 	}
 	if (existing_takey != data) {
-		if (existed)
+		/* The two statements take their parameters in opposite order,
+		 * so each branch binds its own. Sharing one pair of
+		 * bindValue() calls put the item id into the key column and
+		 * searched for the row by the key data. */
+		if (existed) {
 			SQL_PREPARE(q, "UPDATE takeys SET value = ? WHERE item = ?");
-		else
+			q.bindValue(0, data.toBase64());
+			q.bindValue(1, sqlItemId);
+		} else {
 			SQL_PREPARE(q, "INSERT INTO takeys (item, value) VALUES ( ?, ? )");
-		q.bindValue(0, sqlItemId);
-		q.bindValue(1, data.toBase64());
+			q.bindValue(0, sqlItemId);
+			q.bindValue(1, data.toBase64());
+		}
 		q.exec();
 	}
 	TransCommit();
@@ -645,6 +655,8 @@ bool pki_x509::canSign() const
 		return false;
 	if (privkey->isToken() && !pkcs11::libraries.loaded())
 		return false;
+	if (!privkey->supportsSigning())
+		return false;
 	return isCA();
 }
 
@@ -659,9 +671,12 @@ void pki_x509::sign(pki_key *signkey, const digest &digest)
 	if (!signkey) {
 		my_error(tr("There is no key for signing !"));
 	}
+	if (!signkey->supportsSigning())
+		throw errorEx(tr("The key '%1' is a key encapsulation key (ML-KEM) "
+			"and cannot be used for signing.").arg(signkey->getIntName()));
 	tkey = signkey->decryptKey();
 	pki_openssl_error();
-	X509_sign(cert, tkey, digest.MD());
+	X509_sign(cert, tkey, signkey->signingDigest(digest.MD()));
 	pki_openssl_error();
 	EVP_PKEY_free(tkey);
 	pki_openssl_error();
@@ -836,7 +851,7 @@ pki_key *pki_x509::getPubKey() const
 bool pki_x509::compareNameAndKey(pki_x509 *other)
 {
 	int r;
-	X509_NAME *s1, *s2;
+	const X509_NAME *s1, *s2;
 	EVP_PKEY *pub1, *pub2;
 
 	if (!cert || !other->cert)
@@ -856,8 +871,7 @@ bool pki_x509::compareNameAndKey(pki_x509 *other)
 	pki_ign_openssl_error();
 	if (!pub1 || !pub2)
 		return false;
-	/* EVP_PKEY_cmp() return 1 if the keys match */
-	r = EVP_PKEY_cmp(pub1, pub2);
+	r = EVP_PKEY_eq(pub1, pub2);
 	pki_openssl_error();
 	return r == 1;
 }

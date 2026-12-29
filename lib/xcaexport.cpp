@@ -48,8 +48,14 @@ int main(int argc, char *argv[])
     QByteArray doc = make_doc(argv[1]).toUtf8();
 	if (argc > 2) {
 		QFile f(argv[2]);
-		f.open(QIODevice::WriteOnly);
-		f.write(doc);
+		if (!f.open(QIODevice::WriteOnly)) {
+			qWarning() << QString("Unable to open file: %1").arg(argv[2]);
+			return EXIT_FAILURE;
+		}
+		if (f.write(doc) == -1) {
+			qWarning() << QString("Unable to write to file: %1").arg(argv[2]);
+			return EXIT_FAILURE;
+		}
 		f.close();
 	} else {
 		QTextStream out(stdout);

@@ -173,6 +173,8 @@ void _openssl_error(const QString &txt, const char *file, int line)
 
 	ERR_print_errors_cb(__ecb, &ba);
 	if (!ba.isEmpty()) {
+		/* needed for the exception below */
+		error = QString::fromLatin1(ba).trimmed();
 		fputs(CCHAR(QString("OpenSSL error (%1:%2) : %3\n").
 			arg(file).arg(line).arg(QString::fromLatin1(ba))),
 			stderr);
@@ -290,4 +292,13 @@ QString appendXcaComment(QString current, QString msg)
 	if (!current.endsWith("\n") && !current.isEmpty())
 		current += "\n";
 	return current + QString("(%1)\n").arg(msg);
+}
+
+QString toHexBlock(const QByteArray &ba)
+{
+	QByteArray hex;
+	for(int i = 0; i < ba.size(); i += 16)
+		hex += ba.mid(i, 16).toHex(':') + '\n';
+	hex.chop(1);
+	return QString::fromLatin1(hex);
 }

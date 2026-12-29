@@ -16,7 +16,6 @@
 #include <QFile>
 #include <QAction>
 
-QFont XcaApplication::tableFont;
 QList<QLocale> XcaApplication::langAvail;
 
 void XcaApplication::setMainwin(MainWindow *m)
@@ -29,21 +28,13 @@ bool XcaApplication::languageAvailable(const QLocale &l)
 	return langAvail.contains(l);
 }
 
-static QString defaultlang()
-{
-	return getUserSettingsDir() + "/defaultlang";
-}
-
 XcaApplication::XcaApplication(int &argc, char *argv[])
 	: QApplication(argc, argv)
 {
 	QLocale lang;
-
-	QFile file(defaultlang());
-
-	if (file.open(QIODevice::ReadOnly)) {
-		lang = QLocale(QString(file.read(128)));
-	}
+	QString language = GlobalSettings().value("language").toString();
+	if (!language.isEmpty())
+		lang = QLocale(language);
 
 	langAvail << QLocale::system();
 	langAvail << QLocale("en");
@@ -62,13 +53,6 @@ XcaApplication::XcaApplication(int &argc, char *argv[])
 	setLibraryPaths(libp);
 #endif
 
-	tableFont = QFont("Courier New", QApplication::font().pointSize()
-#if defined (Q_OS_WIN32)
-	+1
-#else
-	+2
-#endif
-	);
 	installEventFilter(this);
 }
 
@@ -129,16 +113,10 @@ void XcaApplication::switchLanguage(QAction* a)
 	QLocale lang = a->data().toLocale();
 	setupLanguage(lang);
 
-	QFile file(defaultlang());
-
-	if (lang == QLocale::system()) {
-		file.remove();
-		return;
-	}
-
-	if (file.open(QIODevice::WriteOnly)) {
-		file.write(lang.name().toUtf8());
-	}
+	if (lang == QLocale::system())
+		GlobalSettings().remove("language");
+	else
+		GlobalSettings().setValue("language", lang.name());
 }
 
 bool XcaApplication::eventFilter(QObject *watched, QEvent *ev)

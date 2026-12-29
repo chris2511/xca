@@ -104,8 +104,17 @@ void pki_x509req::createReq(pki_key *key, const x509name &dn,
 
 	EVP_PKEY *privkey = NULL;
 
+	if (!key) {
+		my_error(tr("There is no key for signing !"));
+		return;
+	}
 	if (key->isPubKey()) {
 		my_error(tr("Signing key not valid (public key)"));
+		return;
+	}
+	if (!key->supportsSigning()) {
+		my_error(tr("The key '%1' is a key encapsulation key (ML-KEM) "
+			"and cannot be used for signing.").arg(key->getIntName()));
 		return;
 	}
 
@@ -128,7 +137,7 @@ void pki_x509req::createReq(pki_key *key, const x509name &dn,
 	pki_openssl_error();
 
 	privkey = key->decryptKey();
-	X509_REQ_sign(request, privkey, digest.MD());
+	X509_REQ_sign(request, privkey, key->signingDigest(digest.MD()));
 	pki_openssl_error();
 	EVP_PKEY_free(privkey);
 }
@@ -204,7 +213,9 @@ void pki_x509req::addAttribute(int nid, QString content)
 		return;
 
 	ASN1_STRING *a = QStringToAsn1(content, nid);
-	X509_REQ_add1_attr_by_NID(request, nid, a->type, a->data, a->length);
+	X509_REQ_add1_attr_by_NID(request, nid, ASN1_STRING_type(a),
+							  ASN1_STRING_get0_data(a),
+							  ASN1_STRING_length(a));
 	ASN1_STRING_free(a);
 	openssl_error_msg(QString("'%1' (%2)").arg(content).arg(OBJ_nid2ln(nid)));
 }
