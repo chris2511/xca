@@ -29,6 +29,7 @@
 #include <QMessageBox>
 #include <QFileDialog>
 #include <QActionGroup>
+#include <QtGlobal>
 
 QAction *MainWindow::languageMenuEntry(const QStringList &sl)
 {
@@ -62,8 +63,9 @@ QAction *MainWindow::languageMenuEntry(const QStringList &sl)
 void MainWindow::init_menu()
 {
 	static QMenu *file = NULL, *help = NULL, *import = NULL,
-			*token = NULL, *languageMenu = NULL, *extra = NULL;
-	static QActionGroup * langGroup = NULL;
+			*token = NULL, *languageMenu = NULL, *themeMenu = NULL,
+			*extra = NULL;
+	static QActionGroup *langGroup = NULL, *themeGroup = NULL;
 	QAction *a, *options;
 
 	delete file;
@@ -72,8 +74,10 @@ void MainWindow::init_menu()
 	delete token;
 	delete extra;
 	delete languageMenu;
+	delete themeMenu;
 	delete historyMenu;
 	delete langGroup;
+	delete themeGroup;
 
 	wdMenuList.clear();
 	scardList.clear();
@@ -92,6 +96,27 @@ void MainWindow::init_menu()
 		languageMenu->addAction(a);
 	}
 
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+	themeMenu = new tipMenu(tr("Color theme"), this);
+	themeGroup = new QActionGroup(this);
+	QStringList themeValues{"system", "light", "dark"};
+	QStringList themeNames{tr("System default"), tr("Light"), tr("Dark")};
+	QString selectedTheme = GlobalSettings().value("theme").toString();
+	if (!themeValues.contains(selectedTheme))
+		selectedTheme = "system";
+
+	for (int i = 0; i < themeValues.size(); ++i) {
+		a = themeMenu->addAction(themeNames[i]);
+		a->setData(themeValues[i]);
+		a->setCheckable(true);
+		a->setChecked(themeValues[i] == selectedTheme);
+		themeGroup->addAction(a);
+	}
+	connect(themeMenu, &QMenu::triggered, this, [this](QAction *action) {
+		GlobalSettings().setValue("theme", action->data().toString());
+		applyColorScheme();
+	});
+#endif
 
 #ifndef APPSTORE_COMPLIANT
 	historyMenu = new tipMenu(tr("Recent DataBases") + " ...", this);
@@ -136,6 +161,9 @@ void MainWindow::init_menu()
 	a->setShortcut(QKeySequence::Quit);
 #ifndef APPSTORE_COMPLIANT
 	file->addMenu(languageMenu);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+	file->addMenu(themeMenu);
+#endif
 	file->addSeparator();
 	file->addAction(a);
 #endif
@@ -189,6 +217,9 @@ void MainWindow::init_menu()
 #ifdef APPSTORE_COMPLIANT
 	extra->addSeparator();
 	extra->addMenu(languageMenu);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+	extra->addMenu(themeMenu);
+#endif
 	extra->addAction(options);
 #endif
 	help = menuBar()->addMenu(tr("&Help") );

@@ -41,4 +41,5 @@ QString fingerprint(const QByteArray &data, const EVP_MD *type);
 void update_workingdir(const QString &file);
 
 QSettings GlobalSettings();
+void applyColorScheme();
 #endif
