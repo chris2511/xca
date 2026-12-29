@@ -9,6 +9,7 @@
 
 #include <QDir>
 #include <QDebug>
+#include <QtGlobal>
 
 #include "widgets/MainWindow.h"
 #include "ui_MainWindow.h"
@@ -114,6 +115,7 @@ int main(int argc, char *argv[])
 		/* On windows, always instantiate a GUI app */
 		coreApp = gui = new XcaApplication(argc, argv);
 		is_gui_app = true;
+		applyColorScheme();
 	}
 
 	QString path;

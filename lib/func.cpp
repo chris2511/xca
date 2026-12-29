@@ -32,6 +32,9 @@
 #include <QCoreApplication>
 #include <QDebug>
 #include <QRegularExpression>
+#include <QtGlobal>
+#include <QGuiApplication>
+#include <QStyleHints>
 
 #if defined(Q_OS_WIN32)
 #include <shlobj.h>
@@ -437,4 +440,19 @@ QSettings GlobalSettings()
 {
 	return QSettings(getUserSettingsDir() + "/settings.ini",
 			QSettings::IniFormat);
+}
+
+void applyColorScheme()
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+	QString theme = GlobalSettings().value("theme").toString();
+	qDebug() << "THEME" << theme;
+	if (theme == "light") {
+		QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Light);
+	} else if (theme == "dark") {
+		QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Dark);
+	} else if (theme.isEmpty() || theme == "system") {
+		QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Unknown);
+	}
+#endif
 }
