@@ -56,6 +56,7 @@ void test_main::cleanup()
 	mainwin->close_database();
 	dbstatus();
 	QFile::remove("testdb.xdb");
+	xcaWarning::setGui(new xcaWarningCore());
 }
 
 void test_main::openDB()

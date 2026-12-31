@@ -1,7 +1,6 @@
 /* Exercise token cancellation without a smart card or a real provider. */
 #include <QApplication>
 #include <QInputDialog>
-#include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
 #include <openssl/evp.h>
@@ -10,9 +9,7 @@
 #include "lib/db_key.h"
 #include "lib/pki_scard.h"
 #include "lib/XcaWarningCore.h"
-#include "PwDialogMock.h"
-
-char segv_data[1024];
+#include "main.h"
 
 enum SlotChoice { AutomaticId, RejectSlot, Confirm9a, Confirm82 };
 Q_DECLARE_METATYPE(SlotChoice)
@@ -34,6 +31,9 @@ static QByteArray keyId(CK_ATTRIBUTE_PTR attrs, CK_ULONG count)
 
 static void installMock(CK_FUNCTION_LIST *f)
 {
+	f->version = { 2, 40 };
+	f->C_Initialize = [](void *) -> CK_RV { return CKR_OK; };
+	f->C_Finalize = f->C_Initialize;
 	f->C_GetTokenInfo = [](CK_SLOT_ID, CK_TOKEN_INFO *info) -> CK_RV {
 		*info = {};
 		if (!calls.fixedIds)
@@ -94,6 +94,22 @@ static void installMock(CK_FUNCTION_LIST *f)
 	};
 }
 
+class MockPkcs11 : public pkcs11_lib
+{
+	mutable CK_FUNCTION_LIST functions{};
+
+public:
+	MockPkcs11()
+	{
+		installMock(&functions);
+	}
+
+	CK_FUNCTION_LIST *ptr() const override
+	{
+		return &functions;
+	}
+};
+
 class Notifications : public xcaWarningCore
 {
 public:
@@ -114,115 +130,87 @@ public:
 	}
 };
 
-class test_token : public QObject
+void test_main::tokenOperation_data()
 {
-	Q_OBJECT
-	QTemporaryDir dir;
-	PwDialogMock *passwords = new PwDialogMock;
+	QTest::addColumn<bool>("copy");
+	QTest::addColumn<bool>("authorized");
+	QTest::addColumn<SlotChoice>("choice");
+	QTest::newRow("cancel-slot") << false << false << RejectSlot;
+	QTest::newRow("cancel-slot-so") << false << true << RejectSlot;
+	QTest::newRow("cancel-login") << false << false << Confirm82;
+	QTest::newRow("auto-id-cancel-login") << false << false << AutomaticId;
+	QTest::newRow("copy-cancel-slot") << true << false << RejectSlot;
+	QTest::newRow("copy-cancel-slot-so") << true << true << RejectSlot;
+	QTest::newRow("copy-cancel-login") << true << false << Confirm82;
+	QTest::newRow("copy-auto-id-cancel-login") << true << false << AutomaticId;
+	QTest::newRow("confirm-9a") << false << true << Confirm9a;
+	QTest::newRow("confirm-82") << false << true << Confirm82;
+}
+
+void test_main::tokenOperation()
+{
+	QFETCH(bool, copy);
+	QFETCH(bool, authorized);
+	QFETCH(SlotChoice, choice);
+	openDB();
+	QVERIFY(Database.isOpen());
 	Notifications *messages = new Notifications;
-
-private slots:
-	void initTestCase()
-	{
-		QVERIFY(dir.isValid());
-		xcaWarning::setGui(messages);
-		PwDialogCore::setGui(passwords);
-		passwords->setExpectations({new pw_expect("", pw_ok)});
-		Database.open(dir.filePath("test.xdb"));
-		QVERIFY(Database.isOpen());
-	}
-
-	void cleanupTestCase()
-	{
-		Database.close();
-		PwDialogCore::setGui(nullptr);
-		xcaWarning::setGui(nullptr);
-	}
-
-	void operation_data()
-	{
-		QTest::addColumn<bool>("copy");
-		QTest::addColumn<bool>("authorized");
-		QTest::addColumn<SlotChoice>("choice");
-		QTest::newRow("cancel-slot") << false << false << RejectSlot;
-		QTest::newRow("cancel-slot-so") << false << true << RejectSlot;
-		QTest::newRow("cancel-login") << false << false << Confirm82;
-		QTest::newRow("auto-id-cancel-login") << false << false << AutomaticId;
-		QTest::newRow("copy-cancel-slot") << true << false << RejectSlot;
-		QTest::newRow("copy-cancel-slot-so") << true << true << RejectSlot;
-		QTest::newRow("copy-cancel-login") << true << false << Confirm82;
-		QTest::newRow("copy-auto-id-cancel-login") << true << false << AutomaticId;
-		QTest::newRow("confirm-9a") << false << true << Confirm9a;
-		QTest::newRow("confirm-82") << false << true << Confirm82;
-	}
-
-	void operation()
-	{
-		QFETCH(bool, copy);
-		QFETCH(bool, authorized);
-		QFETCH(SlotChoice, choice);
-		pkcs11_lib module(MOCK_PKCS11);
-		QVERIFY(module.isLoaded());
-		installMock(module.ptr());
-		calls = {};
-		calls.authorized = authorized;
-		calls.fixedIds = choice != AutomaticId;
-		messages->errors.clear();
-		messages->notices.clear();
-		passwords->setExpectations({new pw_expect("", pw_cancel)});
-		keyjob job("RSA:3072");
-		job.slot = slotid(&module, 1);
-		db_key *keys = Database.model<db_key>();
-		int done = 0;
-		QObject observer;
-		connect(keys, &db_key::keyDone, &observer, [&done]() { done++; });
-		bool shown = false;
-		QTimer::singleShot(0, &observer, [&]() {
-			auto *dlg = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
-			if (!dlg)
-				return;
-			// Highlight a non-default slot before rejecting the dialog.
-			const QString label = choice == Confirm9a ? "9a:" : "82:";
-			const auto item = dlg->comboBoxItems().filter(label).value(0);
-			dlg->setTextValue(item);
-			shown = !item.isEmpty() && dlg->textValue() == item;
-			if (choice == RejectSlot || !shown)
-				dlg->reject();
-			else
-				dlg->accept();
-		});
-		if (copy) {
-			CopyFixture card;
-			QVERIFY(card.getPubKey());
-			try {
-				card.store_token(job.slot, card.getPubKey());
-				QFAIL("Cancelled copy returned successfully");
-			} catch (const errorEx &err) {
-				QVERIFY(err.isEmpty());
-			}
-		} else {
-			QVERIFY(!keys->newKey(job, "test"));
+	xcaWarning::setGui(messages);
+	MockPkcs11 module;
+	QVERIFY(module.isLoaded());
+	calls = {};
+	calls.authorized = authorized;
+	calls.fixedIds = choice != AutomaticId;
+	pwdialog->setExpectations({new pw_expect("", pw_cancel)});
+	keyjob job("RSA:3072");
+	job.slot = slotid(&module, 1);
+	db_key *keys = Database.model<db_key>();
+	int done = 0;
+	QObject observer;
+	connect(keys, &db_key::keyDone, &observer, [&done]() { done++; });
+	bool shown = false;
+	QTimer::singleShot(0, &observer, [&]() {
+		auto *dlg = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
+		if (!dlg)
+			return;
+		// Highlight a non-default slot before rejecting the dialog.
+		const QString label = choice == Confirm9a ? "9a:" : "82:";
+		const auto item = dlg->comboBoxItems().filter(label).value(0);
+		dlg->setTextValue(item);
+		shown = !item.isEmpty() && dlg->textValue() == item;
+		if (choice == RejectSlot || !shown)
+			dlg->reject();
+		else
+			dlg->accept();
+	});
+	if (copy) {
+		CopyFixture card;
+		QVERIFY(card.getPubKey());
+		try {
+			card.store_token(job.slot, card.getPubKey());
+			QFAIL("Cancelled copy returned successfully");
+		} catch (const errorEx &err) {
+			QVERIFY(err.isEmpty());
 		}
-		QCOMPARE(shown, calls.fixedIds);
-		QCOMPARE(calls.sessions, 0);
-		QCOMPARE(calls.loginChecks, int(choice != RejectSlot));
-		QCOMPARE(passwords->expect_idx, int(choice != RejectSlot && !authorized));
-		QCOMPARE(calls.login, 0);
-		QCOMPARE(calls.create, 0);
-		QCOMPARE(done, 0);
-		QVERIFY(keys->getAllKeys().isEmpty());
-		QVERIFY(messages->notices.isEmpty());
-		if (choice != RejectSlot && authorized) {
-			QCOMPARE(calls.generate, 1);
-			QCOMPARE(calls.publicId, QByteArray(1, choice == Confirm9a ? 1 : 5));
-			QCOMPARE(calls.privateId, calls.publicId);
-			QVERIFY(messages->errors.join(" ").contains("C_GenerateKeyPair"));
-		} else {
-			QCOMPARE(calls.generate, 0);
-			QVERIFY(messages->errors.isEmpty());
-		}
+	} else {
+		QVERIFY(!keys->newKey(job, "test"));
 	}
-};
-
-QTEST_MAIN(test_token)
-#include "test_token.moc"
+	QCOMPARE(shown, calls.fixedIds);
+	QCOMPARE(calls.sessions, 0);
+	QCOMPARE(calls.loginChecks, int(choice != RejectSlot));
+	QCOMPARE(pwdialog->expect_idx, int(choice != RejectSlot && !authorized));
+	QCOMPARE(calls.login, 0);
+	QCOMPARE(calls.create, 0);
+	QCOMPARE(done, 0);
+	QVERIFY(keys->getAllKeys().isEmpty());
+	QVERIFY(messages->notices.isEmpty());
+	if (choice != RejectSlot && authorized) {
+		QCOMPARE(calls.generate, 1);
+		QCOMPARE(calls.publicId, QByteArray(1, choice == Confirm9a ? 1 : 5));
+		QCOMPARE(calls.privateId, calls.publicId);
+		QVERIFY(messages->errors.join(" ").contains("C_GenerateKeyPair"));
+	} else {
+		QCOMPARE(calls.generate, 0);
+		QVERIFY(messages->errors.isEmpty());
+	}
+}

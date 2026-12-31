@@ -112,7 +112,7 @@ void MainWindow::init_menu()
 		a->setChecked(themeValues[i] == selectedTheme);
 		themeGroup->addAction(a);
 	}
-	connect(themeMenu, &QMenu::triggered, this, [this](QAction *action) {
+	connect(themeMenu, &QMenu::triggered, this, [](QAction *action) {
 		GlobalSettings().setValue("theme", action->data().toString());
 		applyColorScheme();
 	});
