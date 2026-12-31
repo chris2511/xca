@@ -416,7 +416,17 @@ static void *p11_sig_dupctx(void *sigctx)
 	dst->msg = NULL;
 	dst->cap = 0;
 	dst->mdname = src->mdname ? OPENSSL_strdup(src->mdname) : NULL;
+#if OPENSSL_VERSION_NUMBER >= 0x30200000L
 	dst->mdctx = src->mdctx ? EVP_MD_CTX_dup(src->mdctx) : NULL;
+#else
+	/* EVP_MD_CTX_dup() needs OpenSSL >= 3.2: refuse duplication on
+	 * older releases instead of corrupting the digest state. */
+	if (src->mdctx != NULL) {
+		OPENSSL_free(dst);
+		return NULL;
+	}
+	dst->mdctx = NULL;
+#endif
 	if (src->len) {
 		dst->msg = (unsigned char *)OPENSSL_memdup(src->msg,
 					src->len);
