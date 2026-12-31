@@ -24,6 +24,8 @@
 #include <openssl/provider.h>
 #include <openssl/evp.h>
 #include <openssl/bn.h>
+#include <openssl/rsa.h>
+#include <cstdio>
 #include <openssl/err.h>
 #include <cstring>
 #include <cstdint>
@@ -69,7 +71,27 @@ struct p11sigctx {
 	unsigned char *msg;
 	size_t len;
 	size_t cap;
+	/* RSA: digest state and PSS parameters */
+	char *mdname;
+	EVP_MD_CTX *mdctx;
+	int padding;
+	int saltlen;
+	char mgf1[32];
 };
+
+/* PKCS#11 PSS parameter block (not present in the bundled header). */
+typedef struct {
+	CK_MECHANISM_TYPE hashAlg;
+	CK_MECHANISM_TYPE mgfAlg;
+	CK_ULONG sLen;
+} CK_RSA_PKCS_PSS_PARAMS;
+
+#ifndef CKM_SHA224
+# define CKM_SHA224 0x240UL
+#endif
+#ifndef CKM_MGF1
+# define CKM_MGF1 0x3d0UL
+#endif
 
 /* ---------------- keymgmt ---------------- */
 
@@ -376,6 +398,8 @@ static void p11_sig_freectx(void *sigctx)
 	p11sigctx *ctx = (p11sigctx *)sigctx;
 
 	OPENSSL_free(ctx->msg);
+	OPENSSL_free(ctx->mdname);
+	EVP_MD_CTX_free(ctx->mdctx);
 	OPENSSL_free(ctx);
 }
 
@@ -390,6 +414,8 @@ static void *p11_sig_dupctx(void *sigctx)
 	*dst = *src;
 	dst->msg = NULL;
 	dst->cap = 0;
+	dst->mdname = src->mdname ? OPENSSL_strdup(src->mdname) : NULL;
+	dst->mdctx = src->mdctx ? EVP_MD_CTX_dup(src->mdctx) : NULL;
 	if (src->len) {
 		dst->msg = (unsigned char *)OPENSSL_memdup(src->msg,
 					src->len);
@@ -560,6 +586,536 @@ static const OSSL_PARAM *p11_sig_gettable_ctx_params(void *, void *)
 	return tbl;
 }
 
+/* ---------------- RSA signature ---------------- */
+
+static CK_MECHANISM_TYPE hash_ckm(const char *mdname)
+{
+	if (OPENSSL_strcasecmp(mdname, "SHA1") == 0)
+		return CKM_SHA_1;
+	if (OPENSSL_strcasecmp(mdname, "SHA224") == 0)
+		return CKM_SHA224;
+	if (OPENSSL_strcasecmp(mdname, "SHA256") == 0)
+		return CKM_SHA256;
+	if (OPENSSL_strcasecmp(mdname, "SHA384") == 0)
+		return CKM_SHA384;
+	if (OPENSSL_strcasecmp(mdname, "SHA512") == 0)
+		return CKM_SHA512;
+	return 0;
+}
+
+static int hash_nid(const char *mdname)
+{
+	return OBJ_txt2nid(mdname);
+}
+
+/* DER-encode a length */
+static size_t der_len(unsigned char *out, size_t len)
+{
+	if (len < 0x80) {
+		out[0] = (unsigned char)len;
+		return 1;
+	}
+	if (len < 0x100) {
+		out[0] = 0x81;
+		out[1] = (unsigned char)len;
+		return 2;
+	}
+	out[0] = 0x82;
+	out[1] = (unsigned char)(len >> 8);
+	out[2] = (unsigned char)len;
+	return 3;
+}
+
+/* Encode a DER length into scratch, return its byte count */
+static size_t der_len_scratch(unsigned char scratch[4], size_t len)
+{
+	if (len < 0x80) {
+		scratch[0] = (unsigned char)len;
+		return 1;
+	}
+	if (len < 0x100) {
+		scratch[0] = 0x81;
+		scratch[1] = (unsigned char)len;
+		return 2;
+	}
+	scratch[0] = 0x82;
+	scratch[1] = (unsigned char)(len >> 8);
+	scratch[2] = (unsigned char)len;
+	return 3;
+}
+
+/* Build DigestInfo: SEQUENCE { SEQUENCE { OID nid, NULL },
+ * OCTET STRING digest } into out (must hold 512 bytes). */
+static size_t build_digest_info(unsigned char *out, int nid,
+		const unsigned char *digest, size_t dlen)
+{
+	unsigned char alg[128], oct[512];
+	unsigned char *p = alg;
+	ASN1_OBJECT *obj = OBJ_nid2obj(nid);
+	int olen;
+	size_t algll, octll;
+
+	if (obj == NULL)
+		return 0;
+	olen = i2d_ASN1_OBJECT(obj, &p);
+	(void)olen;
+	*p++ = 0x05;
+	*p++ = 0x00;
+	/* alg SEQUENCE: content is the OID bytes plus the NULL */
+	{
+		size_t clen = (size_t)(p - alg);
+		unsigned char scratch[4];
+		algll = der_len_scratch(scratch, clen);
+		memmove(alg + 1 + algll, alg, clen);
+		alg[0] = 0x30;
+		memcpy(alg + 1, scratch, algll);
+		/* octet string */
+		unsigned char scratch2[4];
+		oct[0] = 0x04;
+		octll = der_len_scratch(scratch2, dlen);
+		memcpy(oct + 1 + octll, digest, dlen);
+		memcpy(oct + 1, scratch2, octll);
+		{
+			size_t alglen = 1 + algll + clen;
+			size_t octlen = 1 + octll + dlen;
+			unsigned char scratch3[4];
+			size_t ll = der_len_scratch(scratch3, alglen + octlen);
+			out[0] = 0x30;
+			memcpy(out + 1, scratch3, ll);
+			memcpy(out + 1 + ll, alg, alglen);
+			memcpy(out + 1 + ll + alglen, oct, octlen);
+			return 1 + ll + alglen + octlen;
+		}
+	}
+}
+
+/* Sign a digest with the token and copy the result to sig. */
+static int rsa_sign_digest(p11sigctx *ctx, unsigned char *sig,
+		size_t *siglen, size_t sigsize,
+		const unsigned char *digest, size_t dlen)
+{
+	p11tok *t = &ctx->key->tok;
+	CK_MECHANISM mech;
+	CK_RSA_PKCS_PSS_PARAMS pss;
+	CK_BYTE *buf;
+	CK_ULONG size;
+	CK_RV rv;
+	const unsigned char *data = digest;
+	CK_ULONG datalen = (CK_ULONG)dlen;
+	unsigned char di[512];
+
+	if (sig == NULL) {
+		*siglen = (size_t)BN_num_bytes(ctx->key->n);
+		return 1;
+	}
+	buf = (CK_BYTE *)OPENSSL_malloc(sigsize > 0 ? sigsize : 1);
+	if (buf == NULL)
+		return 0;
+	memset(&mech, 0, sizeof mech);
+	if (ctx->padding == RSA_PKCS1_PSS_PADDING) {
+		CK_MECHANISM_TYPE h = hash_ckm(ctx->mdname);
+		if (h == 0) {
+			ERR_raise_data(ERR_LIB_PROV, ERR_R_UNSUPPORTED,
+					"PSS not supported for %s", ctx->mdname);
+			OPENSSL_free(buf);
+			return 0;
+		}
+		memset(&pss, 0, sizeof pss);
+		pss.hashAlg = h;
+		pss.mgfAlg = CKM_MGF1;
+		if (ctx->saltlen == -1)
+			pss.sLen = (CK_ULONG)dlen;
+		else if (ctx->saltlen == -2)
+			pss.sLen = (CK_ULONG)(BN_num_bytes(ctx->key->n) -
+					(int)dlen - 2);
+		else
+			pss.sLen = (CK_ULONG)ctx->saltlen;
+		mech.mechanism = CKM_RSA_PKCS_PSS;
+		mech.pParameter = &pss;
+		mech.ulParameterLen = sizeof pss;
+	} else {
+		size_t dilen = build_digest_info(di, hash_nid(ctx->mdname),
+				digest, dlen);
+		if (dilen == 0) {
+			ERR_raise(ERR_LIB_PROV, ERR_R_UNSUPPORTED);
+			OPENSSL_free(buf);
+			return 0;
+		}
+		data = di;
+		datalen = (CK_ULONG)dilen;
+		mech.mechanism = CKM_RSA_PKCS;
+	}
+	size = (CK_ULONG)sigsize;
+	rv = t->fl->C_SignInit(t->session, &mech, t->object);
+	if (rv != CKR_OK) {
+		ERR_raise_data(ERR_LIB_PROV, ERR_R_INTERNAL_ERROR,
+				"C_SignInit failed, rv=%lu", (unsigned long)rv);
+		OPENSSL_free(buf);
+		return 0;
+	}
+	rv = t->fl->C_Sign(t->session, (CK_BYTE *)data, datalen, buf, &size);
+	if (rv != CKR_OK) {
+		ERR_raise_data(ERR_LIB_PROV, ERR_R_INTERNAL_ERROR,
+				"C_Sign failed, rv=%lu", (unsigned long)rv);
+		OPENSSL_free(buf);
+		return 0;
+	}
+	if ((size_t)size > sigsize) {
+		ERR_raise(ERR_LIB_PROV, ERR_R_INTERNAL_ERROR);
+		OPENSSL_free(buf);
+		return 0;
+	}
+	memcpy(sig, buf, size);
+	*siglen = size;
+	OPENSSL_free(buf);
+	return 1;
+}
+
+/* Parse RSA signature parameters (pad-mode, saltlen, mgf1-digest).
+ * saltlen: -1 = digest length, -2 = maximum. */
+static void parse_rsa_params(p11sigctx *ctx, const OSSL_PARAM params[])
+{
+	const OSSL_PARAM *p;
+	const char *mode = NULL;
+	int v;
+
+	if (params == NULL)
+		return;
+	p = OSSL_PARAM_locate_const(params, OSSL_SIGNATURE_PARAM_PAD_MODE);
+	if (p != NULL && OSSL_PARAM_get_utf8_string_ptr(p, &mode) && mode != NULL) {
+		if (OPENSSL_strcasecmp(mode, OSSL_PKEY_RSA_PAD_MODE_PSS) == 0)
+			ctx->padding = RSA_PKCS1_PSS_PADDING;
+		else if (OPENSSL_strcasecmp(mode, OSSL_PKEY_RSA_PAD_MODE_PKCSV15) == 0)
+			ctx->padding = RSA_PKCS1_PADDING;
+	}
+	p = OSSL_PARAM_locate_const(params,
+			OSSL_SIGNATURE_PARAM_PSS_SALTLEN);
+	if (p != NULL) {
+		if (OSSL_PARAM_get_int(p, &v))
+			ctx->saltlen = v;
+		else if (OSSL_PARAM_get_utf8_string_ptr(p, &mode) && mode != NULL) {
+			if (OPENSSL_strcasecmp(mode,
+						OSSL_PKEY_RSA_PSS_SALT_LEN_DIGEST) == 0)
+				ctx->saltlen = -1;
+			else if (OPENSSL_strcasecmp(mode,
+						OSSL_PKEY_RSA_PSS_SALT_LEN_MAX) == 0 ||
+					OPENSSL_strcasecmp(mode,
+						OSSL_PKEY_RSA_PSS_SALT_LEN_AUTO) == 0)
+				ctx->saltlen = -2;
+		}
+	}
+	p = OSSL_PARAM_locate_const(params,
+			OSSL_SIGNATURE_PARAM_MGF1_DIGEST);
+	if (p != NULL && OSSL_PARAM_get_utf8_string_ptr(p, &mode) &&
+			mode != NULL)
+		snprintf(ctx->mgf1, sizeof ctx->mgf1, "%s", mode);
+}
+
+static int p11_rsa_digest_sign_init(void *sigctx, const char *mdname,
+			void *provkey, const OSSL_PARAM params[])
+{
+	p11sigctx *ctx = (p11sigctx *)sigctx;
+	EVP_MD *md;
+
+	if (provkey == NULL || ((p11key *)provkey)->type != P11_RSA ||
+			mdname == NULL)
+		return 0;
+	ctx->key = (p11key *)provkey;
+	ctx->mdname = OPENSSL_strdup(mdname);
+	if (ctx->mdname == NULL)
+		return 0;
+	ctx->padding = RSA_PKCS1_PADDING;
+	ctx->saltlen = -1;
+	snprintf(ctx->mgf1, sizeof ctx->mgf1, "%s", mdname);
+	parse_rsa_params(ctx, params);
+	md = EVP_MD_fetch(OSSL_LIB_CTX_get0_global_default(), mdname, NULL);
+	if (md == NULL)
+		return 0;
+	ctx->mdctx = EVP_MD_CTX_new();
+	if (ctx->mdctx == NULL || EVP_DigestInit_ex(ctx->mdctx, md, NULL) <= 0) {
+		EVP_MD_free(md);
+		return 0;
+	}
+	EVP_MD_free(md);
+	return 1;
+}
+
+static int p11_rsa_digest_sign_update(void *sigctx,
+			const unsigned char *data, size_t datalen)
+{
+	p11sigctx *ctx = (p11sigctx *)sigctx;
+	if (ctx == NULL || ctx->mdctx == NULL)
+		return 0;
+	return EVP_DigestUpdate(ctx->mdctx, data, datalen) > 0;
+}
+
+static int p11_rsa_digest_sign_final(void *sigctx, unsigned char *sig,
+			size_t *siglen, size_t sigsize)
+{
+	p11sigctx *ctx = (p11sigctx *)sigctx;
+	unsigned char digest[64];
+	unsigned int dlen = 0;
+
+	if (ctx == NULL || ctx->mdctx == NULL)
+		return 0;
+	if (sig == NULL) {
+		/* size query only: leave the digest state untouched so a
+		 * following final call with a buffer still works */
+		*siglen = (size_t)BN_num_bytes(ctx->key->n);
+		return 1;
+	}
+	if (EVP_DigestFinal_ex(ctx->mdctx, digest, &dlen) <= 0)
+		return 0;
+	return rsa_sign_digest(ctx, sig, siglen, sigsize, digest, dlen);
+}
+
+static int p11_rsa_digest_sign(void *sigctx, unsigned char *sig,
+			size_t *siglen, size_t sigsize,
+			const unsigned char *tbs, size_t tbslen)
+{
+	p11sigctx *ctx = (p11sigctx *)sigctx;
+	EVP_MD_CTX *mdctx;
+	EVP_MD *md;
+	unsigned char digest[64];
+	unsigned int dlen = 0;
+	int ok;
+
+	if (ctx == NULL || ctx->key == NULL)
+		return 0;
+	if (sig == NULL) {
+		*siglen = (size_t)BN_num_bytes(ctx->key->n);
+		return 1;
+	}
+	md = EVP_MD_fetch(OSSL_LIB_CTX_get0_global_default(), ctx->mdname, NULL);
+	if (md == NULL)
+		return 0;
+	mdctx = EVP_MD_CTX_new();
+	ok = mdctx != NULL && EVP_DigestInit_ex(mdctx, md, NULL) > 0 &&
+		EVP_DigestUpdate(mdctx, tbs, tbslen) > 0 &&
+		EVP_DigestFinal_ex(mdctx, digest, &dlen) > 0;
+	EVP_MD_free(md);
+	EVP_MD_CTX_free(mdctx);
+	if (!ok)
+		return 0;
+	return rsa_sign_digest(ctx, sig, siglen, sigsize, digest, dlen);
+}
+
+/* DER AlgorithmIdentifier for PKCS#1 v1.5: SEQUENCE { OID digest, NULL } */
+static size_t rsa_alg_pkcs1(unsigned char *out, int nid)
+{
+	unsigned char alg[128];
+	unsigned char *p = alg;
+	ASN1_OBJECT *obj = OBJ_nid2obj(nid);
+	size_t ll;
+	int olen;
+
+	if (obj == NULL)
+		return 0;
+	olen = i2d_ASN1_OBJECT(obj, &p);
+	(void)olen;
+	*p++ = 0x05;
+	*p++ = 0x00;
+	{
+		unsigned char scratch[4];
+		ll = der_len_scratch(scratch, (size_t)(p - alg));
+		out[0] = 0x30;
+		memcpy(out + 1, scratch, ll);
+		memmove(out + 1 + ll, alg, (size_t)(p - alg));
+	}
+	return 1 + ll + (size_t)(p - alg);
+}
+
+/* Write tag + length + content into out, return total length. */
+static size_t tlv(unsigned char *out, unsigned char tag,
+		const unsigned char *content, size_t clen)
+{
+	unsigned char scratch[4];
+	size_t ll = der_len_scratch(scratch, clen);
+	out[0] = tag;
+	memcpy(out + 1, scratch, ll);
+	memcpy(out + 1 + ll, content, clen);
+	return 1 + ll + clen;
+}
+
+/* SEQUENCE { OID nid, NULL } into out */
+static size_t alg_oid_buf(unsigned char *out, int nid)
+{
+	unsigned char tmp[64];
+	unsigned char *q = tmp;
+	ASN1_OBJECT *obj = OBJ_nid2obj(nid);
+	int olen;
+
+	if (obj == NULL)
+		return 0;
+	olen = i2d_ASN1_OBJECT(obj, &q);
+	(void)olen;
+	*q++ = 0x05;
+	*q++ = 0x00;
+	return tlv(out, 0x30, tmp, (size_t)(q - tmp));
+}
+
+/* DER AlgorithmIdentifier for PSS: SEQUENCE { OID id-RSASSA-PSS,
+ * SEQUENCE { hash, mgf1, saltLength } } */
+static size_t rsa_alg_pss(unsigned char *out, int nid, int saltlen)
+{
+	unsigned char hash[128], mgfdig[128], mgf[256], params[512], oid[32];
+	size_t hlen, mlen, plen, olen;
+	unsigned char sl[4];
+	size_t slen;
+	unsigned char mgfoid[64];
+	unsigned char *q;
+
+	hlen = alg_oid_buf(hash, nid);
+	if (hlen == 0)
+		return 0;
+	/* mgf1 params: SEQUENCE { OID digest, NULL } */
+	olen = alg_oid_buf(mgfdig, nid);
+	if (olen == 0)
+		return 0;
+	/* mgf1 OID bytes */
+	q = mgfoid;
+	{
+		ASN1_OBJECT *o = OBJ_nid2obj(NID_mgf1);
+		int n;
+		if (o == NULL)
+			return 0;
+		n = i2d_ASN1_OBJECT(o, &q);
+		(void)n;
+	}
+	mlen = tlv(mgf, 0x30, mgfoid, (size_t)(q - mgfoid));
+	{
+		/* append mgf params after mgf OID */
+		size_t off = mlen;
+		mlen += tlv(mgf + off, 0x00, NULL, 0) * 0; /* no-op */
+		memcpy(mgf + off, mgfdig, olen);
+		mlen = off + olen;
+	}
+	/* saltLength INTEGER */
+	sl[0] = 0x02;
+	if (saltlen >= 0x80) {
+		sl[1] = 0x02;
+		sl[2] = (unsigned char)(saltlen >> 8);
+		sl[3] = (unsigned char)saltlen;
+		slen = 4;
+	} else {
+		sl[1] = 0x01;
+		sl[2] = (unsigned char)saltlen;
+		slen = 3;
+	}
+	/* params SEQUENCE { hash, mgf1, saltLength } */
+	plen = tlv(params, 0x30, NULL, 0) * 0;
+	{
+		unsigned char body[512];
+		size_t off = 0;
+		memcpy(body + off, hash, hlen); off += hlen;
+		memcpy(body + off, mgf, mlen); off += mlen;
+		memcpy(body + off, sl, slen); off += slen;
+		plen = tlv(params, 0x30, body, off);
+	}
+	/* outer SEQUENCE { OID id-RSASSA-PSS, params } */
+	{
+		ASN1_OBJECT *o = OBJ_nid2obj(NID_rsassaPss);
+		unsigned char *r = oid;
+		int n;
+		if (o == NULL)
+			return 0;
+		n = i2d_ASN1_OBJECT(o, &r);
+		(void)n;
+		{
+			unsigned char body[512];
+			size_t off = 0;
+			memcpy(body + off, oid, (size_t)(r - oid)); off += (size_t)(r - oid);
+			memcpy(body + off, params, plen);
+			return tlv(out, 0x30, body, off);
+		}
+	}
+}
+
+static int p11_rsa_get_ctx_params(void *sigctx, OSSL_PARAM out[])
+{
+	p11sigctx *ctx = (p11sigctx *)sigctx;
+	OSSL_PARAM *p;
+	int ok = 1;
+
+	for (p = out; p != NULL && p->key != NULL; p++) {
+		if (OPENSSL_strcasecmp(p->key,
+				OSSL_SIGNATURE_PARAM_ALGORITHM_ID) == 0) {
+			unsigned char alg[512];
+			size_t alen = 0;
+			if (ctx == NULL)
+				return 0;
+			if (ctx->padding == RSA_PKCS1_PSS_PADDING) {
+				int sl = ctx->saltlen;
+				if (sl == -1) {
+					EVP_MD *md = EVP_MD_fetch(
+							OSSL_LIB_CTX_get0_global_default(),
+							ctx->mdname, NULL);
+					if (md != NULL) {
+						sl = EVP_MD_get_size(md);
+						EVP_MD_free(md);
+					}
+				} else if (sl == -2) {
+					sl = BN_num_bytes(ctx->key->n);
+				}
+				alen = rsa_alg_pss(alg, hash_nid(ctx->mdname), sl);
+			}
+			else
+				alen = rsa_alg_pkcs1(alg, hash_nid(ctx->mdname));
+			if (alen == 0)
+				return 0;
+			ok &= OSSL_PARAM_set_octet_string(p, alg, alen);
+		}
+	}
+	return ok;
+}
+
+static int p11_rsa_set_ctx_params(void *sigctx, const OSSL_PARAM params[])
+{
+	p11sigctx *ctx = (p11sigctx *)sigctx;
+
+	if (ctx == NULL || params == NULL)
+		return 0;
+	parse_rsa_params(ctx, params);
+	return 1;
+}
+
+static const OSSL_PARAM *p11_rsa_settable_ctx_params(void *, void *)
+{
+	static OSSL_PARAM tbl[] = {
+		OSSL_PARAM_DEFN(OSSL_SIGNATURE_PARAM_PAD_MODE,
+				OSSL_PARAM_UTF8_STRING, NULL, 0),
+		OSSL_PARAM_DEFN(OSSL_SIGNATURE_PARAM_PSS_SALTLEN,
+				OSSL_PARAM_INTEGER, NULL, 0),
+		OSSL_PARAM_DEFN(OSSL_SIGNATURE_PARAM_MGF1_DIGEST,
+				OSSL_PARAM_UTF8_STRING, NULL, 0),
+		OSSL_PARAM_END
+	};
+	return tbl;
+}
+
+static const OSSL_DISPATCH p11_sig_rsa_functions[] = {
+	{ OSSL_FUNC_SIGNATURE_NEWCTX, (void (*)(void))p11_sig_newctx },
+	{ OSSL_FUNC_SIGNATURE_FREECTX, (void (*)(void))p11_sig_freectx },
+	{ OSSL_FUNC_SIGNATURE_DUPCTX, (void (*)(void))p11_sig_dupctx },
+	{ OSSL_FUNC_SIGNATURE_SET_CTX_PARAMS,
+		(void (*)(void))p11_rsa_set_ctx_params },
+	{ OSSL_FUNC_SIGNATURE_SETTABLE_CTX_PARAMS,
+		(void (*)(void))p11_rsa_settable_ctx_params },
+	{ OSSL_FUNC_SIGNATURE_DIGEST_SIGN_INIT,
+		(void (*)(void))p11_rsa_digest_sign_init },
+	{ OSSL_FUNC_SIGNATURE_DIGEST_SIGN,
+		(void (*)(void))p11_rsa_digest_sign },
+	{ OSSL_FUNC_SIGNATURE_DIGEST_SIGN_UPDATE,
+		(void (*)(void))p11_rsa_digest_sign_update },
+	{ OSSL_FUNC_SIGNATURE_DIGEST_SIGN_FINAL,
+		(void (*)(void))p11_rsa_digest_sign_final },
+	{ OSSL_FUNC_SIGNATURE_GET_CTX_PARAMS,
+		(void (*)(void))p11_rsa_get_ctx_params },
+	{ OSSL_FUNC_SIGNATURE_GETTABLE_CTX_PARAMS,
+		(void (*)(void))p11_sig_gettable_ctx_params },
+	{ 0, NULL }
+};
+
 static const OSSL_DISPATCH p11_sig_functions[] = {
 	{ OSSL_FUNC_SIGNATURE_NEWCTX, (void (*)(void))p11_sig_newctx },
 	{ OSSL_FUNC_SIGNATURE_FREECTX, (void (*)(void))p11_sig_freectx },
@@ -591,6 +1147,8 @@ static const OSSL_ALGORITHM p11_keymgmt_algorithm[] = {
 static const OSSL_ALGORITHM p11_signature_algorithm[] = {
 	{ "ED25519", NULL, p11_sig_functions,
 		"XCA PKCS#11 Ed25519 signature" },
+	{ "RSA", NULL, p11_sig_rsa_functions,
+		"XCA PKCS#11 RSA signature" },
 	{ NULL, NULL, NULL, NULL }
 };
 

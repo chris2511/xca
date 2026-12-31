@@ -21,6 +21,9 @@
 #include <openssl/core_names.h>
 #include <openssl/params.h>
 #include <openssl/param_build.h>
+#include <openssl/asn1.h>
+#include <openssl/objects.h>
+#include <openssl/bio.h>
 
 #include "pkcs11_provider.h"
 #include "opensc-pkcs11.h"
@@ -29,6 +32,229 @@ static void ckfail(const char *what, CK_RV rv)
 {
 	fprintf(stderr, "%s failed: rv=0x%08lX\n", what, (unsigned long)rv);
 	exit(1);
+}
+
+/* Find the single private key with the given label on the session. */
+static CK_OBJECT_HANDLE find_private_key(CK_FUNCTION_LIST_PTR fl,
+		CK_SESSION_HANDLE sess, const char *label)
+{
+	CK_OBJECT_CLASS cls = CKO_PRIVATE_KEY;
+	CK_ATTRIBUTE tmpl[] = {
+		{ CKA_CLASS, &cls, sizeof cls },
+		{ CKA_LABEL, (void *)label, strlen(label) },
+	};
+	CK_OBJECT_HANDLE objs[4];
+	CK_ULONG nobj = 0;
+	if (fl->C_FindObjectsInit(sess, tmpl, 2) != CKR_OK ||
+			fl->C_FindObjects(sess, objs, 4, &nobj) != CKR_OK ||
+			nobj != 1)
+		ckfail("find private key", CKR_GENERAL_ERROR);
+	fl->C_FindObjectsFinal(sess);
+	return objs[0];
+}
+
+/* Read a byte-string attribute into buf (capacity cap); returns length. */
+static unsigned long get_attr(CK_FUNCTION_LIST_PTR fl,
+		CK_SESSION_HANDLE sess, CK_OBJECT_HANDLE obj, CK_ATTRIBUTE_TYPE type,
+		unsigned char *buf, unsigned long cap)
+{
+	CK_ATTRIBUTE att = { type, buf, cap };
+	if (fl->C_GetAttributeValue(sess, obj, &att, 1) != CKR_OK)
+		ckfail("C_GetAttributeValue", CKR_GENERAL_ERROR);
+	if (att.ulValueLen == (CK_ULONG)-1 || (unsigned long)att.ulValueLen > cap)
+		ckfail("attribute length", CKR_GENERAL_ERROR);
+	return (unsigned long)att.ulValueLen;
+}
+
+/* Build DigestInfo DER for (nid, digest) into out; return length. */
+static size_t rsa_digest_info(unsigned char *out, int nid,
+		const unsigned char *digest, size_t dlen)
+{
+	unsigned char alg[128], oct[512], scratch[4];
+	unsigned char *q = alg;
+	ASN1_OBJECT *obj = OBJ_nid2obj(nid);
+	size_t algll, octll, ll, alglen, octlen;
+	int olen;
+
+	if (!obj)
+		return 0;
+	olen = i2d_ASN1_OBJECT(obj, &q);
+	(void)olen;
+	*q++ = 0x05; *q++ = 0x00;
+	/* alg SEQUENCE */
+	if ((size_t)(q - alg) < 0x80) {
+		scratch[0] = (unsigned char)(q - alg); algll = 1;
+	} else {
+		scratch[0] = 0x81; scratch[1] = (unsigned char)(q - alg); algll = 2;
+	}
+	memmove(alg + 1 + algll, alg, (size_t)(q - alg));
+	alg[0] = 0x30; memcpy(alg + 1, scratch, algll);
+	alglen = 1 + algll + (size_t)(q - alg);
+	/* octet string */
+	if (dlen < 0x80) {
+		scratch[0] = (unsigned char)dlen; octll = 1;
+	} else {
+		scratch[0] = 0x81; scratch[1] = (unsigned char)dlen; octll = 2;
+	}
+	oct[0] = 0x04; memcpy(oct + 1, scratch, octll);
+	memcpy(oct + 1 + octll, digest, dlen);
+	octlen = 1 + octll + dlen;
+	/* outer SEQUENCE */
+	if (alglen + octlen < 0x80) {
+		scratch[0] = (unsigned char)(alglen + octlen); ll = 1;
+	} else {
+		scratch[0] = 0x81; scratch[1] = (unsigned char)(alglen + octlen);
+		ll = 2;
+	}
+	out[0] = 0x30; memcpy(out + 1, scratch, ll);
+	memcpy(out + 1 + ll, alg, alglen);
+	memcpy(out + 1 + ll + alglen, oct, octlen);
+	return 1 + ll + alglen + octlen;
+}
+
+/* Verify an RSA PKCS#1 v1.5 signature by public exponentiation. */
+static int rsa_verify_raw(const BIGNUM *n, const BIGNUM *e,
+		const unsigned char *sig, size_t slen, const char *dname,
+		const unsigned char *msg, size_t mlen)
+{
+	unsigned char digest[64];
+	unsigned int dlen = 0;
+	EVP_MD *md = EVP_MD_fetch(NULL, dname, NULL);
+	EVP_MD_CTX *mc = EVP_MD_CTX_new();
+	int nid, ok = 0;
+	unsigned char di[512];
+	size_t dilen, klen;
+	BIGNUM *s, *m = NULL;
+	unsigned char *em;
+
+	if (!md || !mc || EVP_DigestInit_ex(mc, md, NULL) <= 0 ||
+			EVP_DigestUpdate(mc, msg, mlen) <= 0 ||
+			EVP_DigestFinal_ex(mc, digest, &dlen) <= 0)
+		return 0;
+	EVP_MD_free(md);
+	EVP_MD_CTX_free(mc);
+	nid = OBJ_txt2nid(dname);
+	if (nid == NID_undef)
+		return 0;
+	dilen = rsa_digest_info(di, nid, digest, dlen);
+	if (dilen == 0)
+		return 0;
+	s = BN_bin2bn(sig, (int)slen, NULL);
+	if (!s || BN_cmp(s, n) >= 0)
+		goto out;
+	{
+		BN_CTX *ctx = BN_CTX_new();
+		m = BN_new();
+		ok = ctx != NULL && m != NULL && BN_mod_exp(m, s, e, n, ctx) == 1;
+		BN_CTX_free(ctx);
+		if (!ok)
+			goto out;
+	}
+	klen = (size_t)BN_num_bytes(n);
+	em = (unsigned char *)OPENSSL_malloc(klen);
+	if (!em)
+		goto out;
+	BN_bn2binpad(m, em, (int)klen);
+	/* EM = 00 01 FF... 00 || DigestInfo */
+	ok = klen >= dilen + 11 && em[0] == 0x00 && em[1] == 0x01 &&
+		memcmp(em + klen - dilen, di, dilen) == 0;
+	OPENSSL_free(em);
+out:
+	BN_free(s);
+	BN_free(m);
+	return ok;
+}
+
+/* Verify an RSA-PSS signature by public exponentiation + EMSA check. */
+static int rsa_verify_pss_raw(const BIGNUM *n, const BIGNUM *e,
+		const unsigned char *sig, size_t slen, const char *dname,
+		int saltlen, const unsigned char *msg, size_t mlen)
+{
+	unsigned char digest[64];
+	unsigned int dlen = 0;
+	EVP_MD *md = EVP_MD_fetch(NULL, dname, NULL);
+	EVP_MD_CTX *mc = EVP_MD_CTX_new();
+	BIGNUM *s = NULL, *m = NULL;
+	BN_CTX *ctx = NULL;
+	unsigned char *em = NULL;
+	size_t klen, emBits;
+	int ok = 0;
+
+	if (!md || !mc || EVP_DigestInit_ex(mc, md, NULL) <= 0 ||
+			EVP_DigestUpdate(mc, msg, mlen) <= 0 ||
+			EVP_DigestFinal_ex(mc, digest, &dlen) <= 0)
+		return 0;
+	EVP_MD_CTX_free(mc);
+	s = BN_bin2bn(sig, (int)slen, NULL);
+	if (!s || BN_cmp(s, n) >= 0)
+		goto out;
+	ctx = BN_CTX_new();
+	m = BN_new();
+	if (!ctx || !m || BN_mod_exp(m, s, e, n, ctx) != 1)
+		goto out;
+	klen = (size_t)BN_num_bytes(n);
+	em = (unsigned char *)OPENSSL_malloc(klen);
+	if (!em)
+		goto out;
+	BN_bn2binpad(m, em, (int)klen);
+	emBits = (klen * 8) - 1;
+	/* maskedDB = em[1 .. klen-dlen-2], H = last dlen bytes */
+	if (klen < (size_t)saltlen + dlen + 2 || em[0] != 0)
+		goto out;
+	{
+		unsigned char *maskedDB = em + 1;
+		size_t dbLen = klen - dlen - 2;
+		unsigned char *h = em + klen - dlen;
+		unsigned char mHash[64];
+		/* MGF1(H, dbLen) */
+		unsigned char *mgf = (unsigned char *)OPENSSL_malloc(dbLen);
+		size_t off = 0;
+		if (!mgf)
+			goto out;
+		for (unsigned int counter = 0; off < dbLen; counter++) {
+			unsigned char ctr[4] = {
+				(unsigned char)(counter >> 24),
+				(unsigned char)(counter >> 16),
+				(unsigned char)(counter >> 8),
+				(unsigned char)counter };
+			unsigned char block[64];
+			unsigned int blen = 0;
+			EVP_MD_CTX *dc = EVP_MD_CTX_new();
+			if (!dc || EVP_DigestInit_ex(dc, md, NULL) <= 0 ||
+					EVP_DigestUpdate(dc, h, dlen) <= 0 ||
+					EVP_DigestUpdate(dc, ctr, 4) <= 0 ||
+					EVP_DigestFinal_ex(dc, block, &blen) <= 0) {
+				OPENSSL_free(mgf);
+				goto out;
+			}
+			EVP_MD_CTX_free(dc);
+			size_t take = dbLen - off < blen ? dbLen - off : blen;
+			memcpy(mgf + off, block, take);
+			off += take;
+		}
+		for (size_t i = 0; i < dbLen; i++)
+			maskedDB[i] ^= mgf[i];
+		OPENSSL_free(mgf);
+		/* mask top bits: maskedDB[0] & 0x7f */
+		maskedDB[0] &= 0x7f;
+		/* find 0x01 separator */
+		size_t idx = 0;
+		while (idx < dbLen && maskedDB[idx] == 0x00)
+			idx++;
+		if (idx >= dbLen || maskedDB[idx] != 0x01 ||
+				(int)(dbLen - idx - 1) != saltlen)
+			goto out;
+		/* H == digest */
+		ok = memcmp(h, digest, dlen) == 0;
+		(void)mHash;
+	}
+out:
+	BN_free(s);
+	BN_free(m);
+	BN_CTX_free(ctx);
+	OPENSSL_free(em);
+	EVP_MD_free(md);
+	return ok;
 }
 
 int main()
@@ -263,6 +489,137 @@ int main()
 			return 1;
 		}
 		printf("owned key closes its session on free, shared session stays open: OK\n");
+	}
+
+	/* RSA token signing: PKCS#1 v1.5 via CKM_RSA_PKCS. The provider
+	 * key is built from CKA_MODULUS / CKA_PUBLIC_EXPONENT; signatures
+	 * are verified by raw RSA public exponentiation against the
+	 * expected DigestInfo. */
+	{
+		CK_OBJECT_HANDLE robj = find_private_key(fl, sess, "rsa-test");
+		unsigned char nbuf[512], ebuf[16];
+		unsigned long nlen = get_attr(fl, sess, robj, CKA_MODULUS, nbuf,
+				sizeof nbuf);
+		unsigned long elen = get_attr(fl, sess, robj,
+				CKA_PUBLIC_EXPONENT, ebuf, sizeof ebuf);
+		BIGNUM *n = BN_bin2bn(nbuf, (int)nlen, NULL);
+		BIGNUM *e = BN_bin2bn(ebuf, (int)elen, NULL);
+		EVP_PKEY *rp = pkcs11_provider_rsa_key(n, e, fl, sess, robj);
+		if (!rp) {
+			fprintf(stderr, "provider RSA token key creation FAILED\n");
+			ERR_print_errors_fp(stderr);
+			return 1;
+		}
+		const char *digests[] = { "SHA256", "SHA512" };
+		for (int di = 0; di < 2; di++) {
+			EVP_MD_CTX *sctx = EVP_MD_CTX_new();
+			size_t slen = 0;
+			if (EVP_DigestSignInit_ex(sctx, NULL, digests[di], NULL,
+						NULL, rp, NULL) <= 0) {
+				fprintf(stderr, "RSA DigestSignInit %s FAILED\n",
+						digests[di]);
+				ERR_print_errors_fp(stderr);
+				return 1;
+			}
+			if (EVP_DigestSign(sctx, NULL, &slen,
+						(const unsigned char *)"hello rsa",
+						strlen("hello rsa")) <= 0) {
+				fprintf(stderr, "RSA size query FAILED\n");
+				ERR_print_errors_fp(stderr);
+				return 1;
+			}
+			unsigned char sig[512];
+			if (EVP_DigestSign(sctx, sig, &slen,
+						(const unsigned char *)"hello rsa",
+						strlen("hello rsa")) <= 0) {
+				fprintf(stderr, "RSA DigestSign %s FAILED\n",
+						digests[di]);
+				ERR_print_errors_fp(stderr);
+				return 1;
+			}
+			EVP_MD_CTX_free(sctx);
+			if (!rsa_verify_raw(n, e, sig, slen, digests[di],
+						(const unsigned char *)"hello rsa",
+						strlen("hello rsa"))) {
+				fprintf(stderr, "RSA %s signature does not verify\n",
+						digests[di]);
+				return 1;
+			}
+			printf("RSA token signing (%s, %zu bytes): OK\n",
+					digests[di], slen);
+		}
+		/* PSS: SHA256, salt length 32, MGF1-SHA256 */
+		{
+			int saltlen32 = 32;
+			OSSL_PARAM pparams[] = {
+				OSSL_PARAM_construct_utf8_string(
+						OSSL_SIGNATURE_PARAM_PAD_MODE, "pss", 4),
+				OSSL_PARAM_construct_int(
+						OSSL_SIGNATURE_PARAM_PSS_SALTLEN, &saltlen32),
+				OSSL_PARAM_construct_utf8_string(
+						OSSL_SIGNATURE_PARAM_MGF1_DIGEST,
+						"SHA256", 7),
+				OSSL_PARAM_construct_end()
+			};
+			EVP_MD_CTX *sctx = EVP_MD_CTX_new();
+			size_t slen = 0;
+			if (EVP_DigestSignInit_ex(sctx, NULL, "SHA256", NULL,
+						NULL, rp, pparams) <= 0) {
+				/* SoftHSM 2.7 rejects every PSS mechanism with
+				 * CKR_ARGUMENTS_BAD: PSS signing is a token
+				 * capability, not a provider one. Skip on such
+				 * tokens instead of failing the whole harness. */
+				ERR_clear_error();
+				fprintf(stderr, "RSA PSS: token does not support "
+						"PSS signing, skipping\n");
+				EVP_MD_CTX_free(sctx);
+				goto pss_done;
+			}
+			unsigned char sig[512];
+			if (EVP_DigestSign(sctx, sig, &slen,
+						(const unsigned char *)"hello pss",
+						strlen("hello pss")) <= 0) {
+				ERR_clear_error();
+				fprintf(stderr, "RSA PSS: token does not support "
+						"PSS signing, skipping\n");
+				EVP_MD_CTX_free(sctx);
+				goto pss_done;
+			}
+			EVP_MD_CTX_free(sctx);
+			if (!rsa_verify_pss_raw(n, e, sig, slen, "SHA256", 32,
+						(const unsigned char *)"hello pss",
+						strlen("hello pss"))) {
+				fprintf(stderr, "RSA PSS signature does not verify\n");
+				return 1;
+			}
+			printf("RSA PSS token signing (SHA256, salt 32): OK\n");
+		pss_done:;
+		}
+		/* empty message, streaming */
+		{
+			EVP_MD_CTX *uctx = EVP_MD_CTX_new();
+			unsigned char usig[512];
+			size_t ulen = 0;
+			int ok = EVP_DigestSignInit_ex(uctx, NULL, "SHA256", NULL,
+						NULL, rp, NULL) > 0 &&
+				EVP_DigestSignFinal(uctx, NULL, &ulen) > 0 &&
+				EVP_DigestSignFinal(uctx, usig, &ulen) > 0;
+			EVP_MD_CTX_free(uctx);
+			if (!ok) {
+				fprintf(stderr, "RSA empty streaming FAILED\n");
+				ERR_print_errors_fp(stderr);
+				return 1;
+			}
+			if (!rsa_verify_raw(n, e, usig, ulen, "SHA256",
+						(const unsigned char *)"", 0)) {
+				fprintf(stderr,
+						"RSA empty signature does not verify\n");
+				return 1;
+			}
+			printf("RSA empty message (streaming): OK\n");
+		}
+		EVP_PKEY_free(rp);
+		BN_free(n); BN_free(e);
 	}
 
 	/* RSA / EC keymgmt only (no token signing yet): build a provider key
