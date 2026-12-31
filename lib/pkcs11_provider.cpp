@@ -23,6 +23,7 @@
 #include <openssl/params.h>
 #include <openssl/provider.h>
 #include <openssl/evp.h>
+#include <openssl/bn.h>
 #include <openssl/err.h>
 #include <cstring>
 #include <cstdint>
@@ -46,9 +47,18 @@ struct p11tok {
 	int own_session;
 };
 
+enum p11key_type { P11_ED25519, P11_RSA, P11_EC };
+
 struct p11key {
-	unsigned char pub[32];
+	p11key_type type;
+	/* Ed25519 raw public key or uncompressed EC point */
+	unsigned char pub[256];
 	size_t publen;
+	/* RSA public parameters */
+	BIGNUM *n;
+	BIGNUM *e;
+	/* EC group name */
+	char group[64];
 	p11tok tok;
 };
 
@@ -78,6 +88,8 @@ static void p11_key_free(void *keydata)
 	if (k->tok.own_session && k->tok.fl &&
 			k->tok.session != CK_INVALID_HANDLE)
 		k->tok.fl->C_CloseSession(k->tok.session);
+	BN_free(k->n);
+	BN_free(k->e);
 	OPENSSL_free(k);
 }
 
@@ -89,16 +101,59 @@ static int p11_key_import(void *keydata, int selection, const OSSL_PARAM params[
 
 	if (!(selection & OSSL_KEYMGMT_SELECT_PUBLIC_KEY))
 		return 0;
-	p = OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_PUB_KEY);
-	if (p == NULL || p->data_size != sizeof k->pub)
-		return 0;
-	memcpy(k->pub, p->data, p->data_size);
-	k->publen = p->data_size;
-
 	p = OSSL_PARAM_locate_const(params, XCA_P11_CTX_PARAM);
 	if (p == NULL || p->data_size != sizeof k->tok)
 		return 0;
 	memcpy(&k->tok, p->data, sizeof k->tok);
+
+	if (OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_RSA_N) != NULL) {
+		/* RSA: n and e as big-endian byte strings. Read them
+		 * directly: OSSL_PARAM_get_BN() mishandles the
+		 * OSSL_PARAM_BN byte representation on OpenSSL 4. */
+		p = OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_RSA_N);
+		if (p == NULL || p->data == NULL || p->data_size == 0)
+			return 0;
+		k->n = BN_bin2bn((const unsigned char *)p->data, (int)p->data_size, NULL);
+		p = OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_RSA_E);
+		if (p == NULL || p->data == NULL || p->data_size == 0) {
+			BN_free(k->n);
+			k->n = NULL;
+			return 0;
+		}
+		k->e = BN_bin2bn((const unsigned char *)p->data, (int)p->data_size, NULL);
+		if (k->n == NULL || k->e == NULL)
+			return 0;
+		k->type = P11_RSA;
+		return 1;
+	}
+	if (OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_GROUP_NAME) != NULL) {
+		/* EC: group name + uncompressed point */
+		p = OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_PUB_KEY);
+		if (p == NULL || p->data_size == 0 ||
+				p->data_size > sizeof k->pub)
+			return 0;
+		memcpy(k->pub, p->data, p->data_size);
+		k->publen = p->data_size;
+		{
+			char *grp = NULL;
+			if (!OSSL_PARAM_get_utf8_string(
+						OSSL_PARAM_locate_const(params,
+								OSSL_PKEY_PARAM_GROUP_NAME),
+						&grp, sizeof k->group) || grp == NULL)
+				return 0;
+			strncpy(k->group, grp, sizeof k->group - 1);
+			k->group[sizeof k->group - 1] = '\0';
+		}
+		k->type = P11_EC;
+		return 1;
+	}
+	/* Ed25519: 32-byte raw public key */
+	p = OSSL_PARAM_locate_const(params, OSSL_PKEY_PARAM_PUB_KEY);
+	if (p == NULL || p->data_size != 32)
+		return 0;
+	memcpy(k->pub, p->data, p->data_size);
+	k->publen = p->data_size;
+	k->type = P11_ED25519;
 	return 1;
 }
 
@@ -108,6 +163,10 @@ static const OSSL_PARAM *p11_key_import_types(int selection)
 	static OSSL_PARAM types[] = {
 		OSSL_PARAM_DEFN(OSSL_PKEY_PARAM_PUB_KEY,
 				OSSL_PARAM_OCTET_STRING, NULL, 0),
+		OSSL_PARAM_BN(OSSL_PKEY_PARAM_RSA_N, NULL, 0),
+		OSSL_PARAM_BN(OSSL_PKEY_PARAM_RSA_E, NULL, 0),
+		OSSL_PARAM_DEFN(OSSL_PKEY_PARAM_GROUP_NAME,
+				OSSL_PARAM_UTF8_STRING, NULL, 0),
 		OSSL_PARAM_DEFN(XCA_P11_CTX_PARAM,
 				OSSL_PARAM_OCTET_STRING, NULL, 0),
 		OSSL_PARAM_END
@@ -122,10 +181,14 @@ static int p11_key_has(void *keydata, int selection)
 {
 	p11key *k = (p11key *)keydata;
 
-	if (selection & (OSSL_KEYMGMT_SELECT_PUBLIC_KEY |
-			OSSL_KEYMGMT_SELECT_PRIVATE_KEY))
-		return k->publen != 0;
-	return 1;
+	if (!(selection & (OSSL_KEYMGMT_SELECT_PUBLIC_KEY |
+			OSSL_KEYMGMT_SELECT_PRIVATE_KEY)))
+		return 1;
+	switch (k->type) {
+	case P11_RSA: return k->n != NULL && k->e != NULL;
+	case P11_EC: return k->publen != 0 && k->group[0] != '\0';
+	default: return k->publen != 0;
+	}
 }
 
 
@@ -134,20 +197,50 @@ static int p11_key_get_params(void *keydata, OSSL_PARAM out[])
 	p11key *k = (p11key *)keydata;
 	OSSL_PARAM *p;
 	int ok = 1;
+	int bits = 0, secbits = 0, maxsize = 0;
 
+	switch (k->type) {
+	case P11_RSA:
+		if (k->n == NULL)
+			return 0;
+		bits = BN_num_bits(k->n);
+		secbits = bits / 2;
+		maxsize = (bits + 7) / 8;
+		break;
+	case P11_EC:
+		/* uncompressed point: 04 || x || y */
+		bits = k->publen > 1 ? (int)((k->publen - 1) / 2 * 8) : 0;
+		secbits = bits / 2;
+		maxsize = 2 * ((bits + 7) / 8) + 9;
+		break;
+	default:
+		bits = 256;
+		secbits = 128;
+		maxsize = 64;
+		break;
+	}
 	for (p = out; p != NULL && p->key != NULL; p++) {
 		if (OPENSSL_strcasecmp(p->key, OSSL_PKEY_PARAM_BITS) == 0) {
-			ok &= OSSL_PARAM_set_int(p, 256);
+			ok &= OSSL_PARAM_set_int(p, bits);
 		} else if (OPENSSL_strcasecmp(p->key,
 					OSSL_PKEY_PARAM_SECURITY_BITS) == 0) {
-			ok &= OSSL_PARAM_set_int(p, 128);
+			ok &= OSSL_PARAM_set_int(p, secbits);
 		} else if (OPENSSL_strcasecmp(p->key,
 					OSSL_PKEY_PARAM_MAX_SIZE) == 0) {
-			ok &= OSSL_PARAM_set_int(p, 64);
+			ok &= OSSL_PARAM_set_int(p, maxsize);
 		} else if (OPENSSL_strcasecmp(p->key,
 					OSSL_PKEY_PARAM_PUB_KEY) == 0) {
 			ok &= OSSL_PARAM_set_octet_string(p, k->pub,
 					k->publen);
+		} else if (OPENSSL_strcasecmp(p->key,
+					OSSL_PKEY_PARAM_RSA_N) == 0) {
+			ok &= OSSL_PARAM_set_BN(p, k->n);
+		} else if (OPENSSL_strcasecmp(p->key,
+					OSSL_PKEY_PARAM_RSA_E) == 0) {
+			ok &= OSSL_PARAM_set_BN(p, k->e);
+		} else if (OPENSSL_strcasecmp(p->key,
+					OSSL_PKEY_PARAM_GROUP_NAME) == 0) {
+			ok &= OSSL_PARAM_set_utf8_string(p, k->group);
 		}
 	}
 	return ok;
@@ -165,16 +258,38 @@ static const OSSL_PARAM *p11_key_gettable_params(void *)
 				OSSL_PARAM_INTEGER, NULL, 0),
 		OSSL_PARAM_DEFN(OSSL_PKEY_PARAM_PUB_KEY,
 				OSSL_PARAM_OCTET_STRING, NULL, 0),
+		OSSL_PARAM_BN(OSSL_PKEY_PARAM_RSA_N, NULL, 0),
+		OSSL_PARAM_BN(OSSL_PKEY_PARAM_RSA_E, NULL, 0),
+		OSSL_PARAM_DEFN(OSSL_PKEY_PARAM_GROUP_NAME,
+				OSSL_PARAM_UTF8_STRING, NULL, 0),
 		OSSL_PARAM_END
 	};
 	return tbl;
+}
+
+/* Fill p with a byte representation of bn (big-endian, padded to
+ * BN_num_bytes). The buffer is owned by the caller. */
+static int bn_to_param(OSSL_PARAM *p, const char *key, const BIGNUM *bn,
+			unsigned char **buf)
+{
+	int len = BN_num_bytes(bn);
+	*buf = (unsigned char *)OPENSSL_malloc(len > 0 ? len : 1);
+	if (*buf == NULL)
+		return 0;
+	if (BN_bn2binpad(bn, *buf, len) != len) {
+		OPENSSL_free(*buf);
+		*buf = NULL;
+		return 0;
+	}
+	*p = OSSL_PARAM_BN(key, *buf, (size_t)len);
+	return 1;
 }
 
 static int p11_key_export(void *keydata, int selection,
 			OSSL_CALLBACK *param_cb, void *cbarg)
 {
 	p11key *k = (p11key *)keydata;
-	OSSL_PARAM params[2];
+	OSSL_PARAM params[3];
 	int ok;
 
 	/* The token's private key is non-exportable. Rejecting an export
@@ -186,9 +301,32 @@ static int p11_key_export(void *keydata, int selection,
 		return 0;
 	if (!(selection & OSSL_KEYMGMT_SELECT_PUBLIC_KEY))
 		return 0;
-	params[0] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY,
-				k->pub, k->publen);
-	params[1] = OSSL_PARAM_construct_end();
+	switch (k->type) {
+	case P11_RSA: {
+		unsigned char *nbuf = NULL, *ebuf = NULL;
+		if (!bn_to_param(&params[0], OSSL_PKEY_PARAM_RSA_N, k->n, &nbuf) ||
+				!bn_to_param(&params[1], OSSL_PKEY_PARAM_RSA_E,
+						k->e, &ebuf))
+			return 0;
+		params[2] = OSSL_PARAM_construct_end();
+		ok = param_cb(params, cbarg);
+		OPENSSL_free(nbuf);
+		OPENSSL_free(ebuf);
+		return ok;
+	}
+	case P11_EC:
+		params[0] = OSSL_PARAM_construct_utf8_string(
+				OSSL_PKEY_PARAM_GROUP_NAME, k->group, 0);
+		params[1] = OSSL_PARAM_construct_octet_string(
+				OSSL_PKEY_PARAM_PUB_KEY, k->pub, k->publen);
+		params[2] = OSSL_PARAM_construct_end();
+		break;
+	default:
+		params[0] = OSSL_PARAM_construct_octet_string(
+				OSSL_PKEY_PARAM_PUB_KEY, k->pub, k->publen);
+		params[1] = OSSL_PARAM_construct_end();
+		break;
+	}
 	ok = param_cb(params, cbarg);
 	return ok;
 }
@@ -198,6 +336,10 @@ static const OSSL_PARAM *p11_key_export_types(int selection)
 	static OSSL_PARAM types[] = {
 		OSSL_PARAM_DEFN(OSSL_PKEY_PARAM_PUB_KEY,
 				OSSL_PARAM_OCTET_STRING, NULL, 0),
+		OSSL_PARAM_BN(OSSL_PKEY_PARAM_RSA_N, NULL, 0),
+		OSSL_PARAM_BN(OSSL_PKEY_PARAM_RSA_E, NULL, 0),
+		OSSL_PARAM_DEFN(OSSL_PKEY_PARAM_GROUP_NAME,
+				OSSL_PARAM_UTF8_STRING, NULL, 0),
 		OSSL_PARAM_END
 	};
 	if (!(selection & OSSL_KEYMGMT_SELECT_PUBLIC_KEY))
@@ -439,6 +581,10 @@ static const OSSL_DISPATCH p11_sig_functions[] = {
 static const OSSL_ALGORITHM p11_keymgmt_algorithm[] = {
 	{ "ED25519", NULL, p11_keymgmt_functions,
 		"XCA PKCS#11 Ed25519 key management" },
+	{ "RSA", NULL, p11_keymgmt_functions,
+		"XCA PKCS#11 RSA key management" },
+	{ "EC", NULL, p11_keymgmt_functions,
+		"XCA PKCS#11 EC key management" },
 	{ NULL, NULL, NULL, NULL }
 };
 
@@ -510,15 +656,17 @@ static OSSL_LIB_CTX *p11_libctx()
 	return ctx;
 }
 
-/* Create a provider-native ED25519 EVP_PKEY bound to a PKCS#11 object. */
-EVP_PKEY *pkcs11_provider_key(const unsigned char *pub, size_t publen,
-			CK_FUNCTION_LIST_PTR fl, CK_SESSION_HANDLE session,
-			CK_OBJECT_HANDLE object, bool own_session)
+/* Create a provider-native EVP_PKEY bound to a PKCS#11 object. The
+ * caller fills params[0..n-1] with the public parameters; the
+ * XCA_P11_CTX_PARAM entry is appended here. */
+static EVP_PKEY *p11_provider_key(const char *alg, OSSL_PARAM *params,
+			size_t nparams, CK_FUNCTION_LIST_PTR fl,
+			CK_SESSION_HANDLE session, CK_OBJECT_HANDLE object,
+			bool own_session)
 {
 	EVP_PKEY *evp = NULL;
 	EVP_PKEY_CTX *kctx = NULL;
 	p11tok tok;
-	OSSL_PARAM params[3];
 	OSSL_LIB_CTX *libctx = p11_libctx();
 
 	if (libctx == NULL) {
@@ -530,26 +678,67 @@ EVP_PKEY *pkcs11_provider_key(const unsigned char *pub, size_t publen,
 	tok.session = session;
 	tok.object = object;
 	tok.own_session = own_session;
-
-	params[0] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY,
-				(void *)pub, publen);
-	params[1] = OSSL_PARAM_construct_octet_string(XCA_P11_CTX_PARAM,
+	params[nparams] = OSSL_PARAM_construct_octet_string(XCA_P11_CTX_PARAM,
 				&tok, sizeof tok);
-	params[2] = OSSL_PARAM_construct_end();
+	params[nparams + 1] = OSSL_PARAM_construct_end();
 
-	kctx = EVP_PKEY_CTX_new_from_name(libctx, "ED25519", NULL);
+	kctx = EVP_PKEY_CTX_new_from_name(libctx, alg, NULL);
 	if (kctx == NULL)
-		goto out;
+		return NULL;
 	if (EVP_PKEY_fromdata_init(kctx) <= 0)
 		goto out;
 	if (EVP_PKEY_fromdata(kctx, &evp, OSSL_KEYMGMT_SELECT_PUBLIC_KEY,
-				params) <= 0) {
+				params) <= 0)
 		evp = NULL;
-		goto out;
-	}
 out:
 	EVP_PKEY_CTX_free(kctx);
 	return evp;
+}
+
+EVP_PKEY *pkcs11_provider_key(const unsigned char *pub, size_t publen,
+			CK_FUNCTION_LIST_PTR fl, CK_SESSION_HANDLE session,
+			CK_OBJECT_HANDLE object, bool own_session)
+{
+	OSSL_PARAM params[3];
+
+	params[0] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY,
+				(void *)pub, publen);
+	return p11_provider_key("ED25519", params, 1, fl, session, object,
+				own_session);
+}
+
+EVP_PKEY *pkcs11_provider_rsa_key(const BIGNUM *n, const BIGNUM *e,
+			CK_FUNCTION_LIST_PTR fl, CK_SESSION_HANDLE session,
+			CK_OBJECT_HANDLE object, bool own_session)
+{
+	OSSL_PARAM params[4];
+	unsigned char *nbuf = NULL, *ebuf = NULL;
+	EVP_PKEY *evp = NULL;
+
+	if (!bn_to_param(&params[0], OSSL_PKEY_PARAM_RSA_N, n, &nbuf) ||
+			!bn_to_param(&params[1], OSSL_PKEY_PARAM_RSA_E, e, &ebuf))
+		goto out;
+	evp = p11_provider_key("RSA", params, 2, fl, session, object,
+				own_session);
+out:
+	OPENSSL_free(nbuf);
+	OPENSSL_free(ebuf);
+	return evp ? evp : NULL;
+}
+
+EVP_PKEY *pkcs11_provider_ec_key(const char *group,
+			const unsigned char *pub, size_t publen,
+			CK_FUNCTION_LIST_PTR fl, CK_SESSION_HANDLE session,
+			CK_OBJECT_HANDLE object, bool own_session)
+{
+	OSSL_PARAM params[4];
+
+	params[0] = OSSL_PARAM_construct_utf8_string(
+			OSSL_PKEY_PARAM_GROUP_NAME, (char *)group, 0);
+	params[1] = OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY,
+				(void *)pub, publen);
+	return p11_provider_key("EC", params, 2, fl, session, object,
+				own_session);
 }
 
 #endif /* XCA_HAS_PROVIDERS */

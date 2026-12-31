@@ -17,6 +17,10 @@
 
 #include <openssl/evp.h>
 #include <openssl/err.h>
+#include <openssl/bn.h>
+#include <openssl/core_names.h>
+#include <openssl/params.h>
+#include <openssl/param_build.h>
 
 #include "pkcs11_provider.h"
 #include "opensc-pkcs11.h"
@@ -259,6 +263,133 @@ int main()
 			return 1;
 		}
 		printf("owned key closes its session on free, shared session stays open: OK\n");
+	}
+
+	/* RSA / EC keymgmt only (no token signing yet): build a provider key
+	 * from the public parameters of a software key and check the
+	 * keymgmt get_params / export behaviour. */
+	{
+		EVP_PKEY_CTX *gctx = EVP_PKEY_CTX_new_from_name(NULL, "RSA", NULL);
+		int bits = 2048;
+		OSSL_PARAM gparams[] = {
+			OSSL_PARAM_construct_int(OSSL_PKEY_PARAM_BITS, &bits),
+			OSSL_PARAM_construct_end()
+		};
+		EVP_PKEY *soft = NULL;
+		if (!gctx || EVP_PKEY_keygen_init(gctx) <= 0 ||
+				EVP_PKEY_CTX_set_params(gctx, gparams) <= 0 ||
+				EVP_PKEY_keygen(gctx, &soft) <= 0) {
+			fprintf(stderr, "software RSA generation FAILED\n");
+			ERR_print_errors_fp(stderr);
+			return 1;
+		}
+		EVP_PKEY_CTX_free(gctx);
+		OSSL_PARAM *todata = NULL;
+		BIGNUM *n = NULL, *e = NULL;
+		if (EVP_PKEY_todata(soft, OSSL_KEYMGMT_SELECT_PUBLIC_KEY,
+				&todata) <= 0 ||
+				!OSSL_PARAM_get_BN(OSSL_PARAM_locate_const(todata,
+						OSSL_PKEY_PARAM_RSA_N), &n) ||
+				!OSSL_PARAM_get_BN(OSSL_PARAM_locate_const(todata,
+						OSSL_PKEY_PARAM_RSA_E), &e)) {
+			fprintf(stderr, "RSA n/e extraction FAILED\n");
+			ERR_print_errors_fp(stderr);
+			return 1;
+		}
+		OSSL_PARAM_free(todata);
+		int nbits = BN_num_bits(n);
+		EVP_PKEY *pkrsa = pkcs11_provider_rsa_key(n, e, NULL,
+				CK_INVALID_HANDLE, CK_INVALID_HANDLE);
+		BN_free(n); BN_free(e);
+		if (!pkrsa) {
+			fprintf(stderr, "provider RSA key creation FAILED\n");
+			ERR_print_errors_fp(stderr);
+			return 1;
+		}
+		if (EVP_PKEY_get_bits(pkrsa) != nbits ||
+				EVP_PKEY_id(pkrsa) != EVP_PKEY_RSA) {
+			fprintf(stderr, "provider RSA bits/type wrong: bits=%d id=%d\n",
+					EVP_PKEY_get_bits(pkrsa), EVP_PKEY_id(pkrsa));
+			return 1;
+		}
+		/* private export must be rejected: the token key is
+		 * non-exportable */
+		if (EVP_PKEY_export(pkrsa, OSSL_KEYMGMT_SELECT_PRIVATE_KEY,
+				NULL, NULL) > 0) {
+			fprintf(stderr, "private RSA export unexpectedly succeeded\n");
+			return 1;
+		}
+		printf("RSA keymgmt (%d bits, private export rejected): OK\n",
+				EVP_PKEY_get_bits(pkrsa));
+		EVP_PKEY_free(pkrsa);
+		EVP_PKEY_free(soft);
+	}
+	{
+		EVP_PKEY_CTX *gctx = EVP_PKEY_CTX_new_from_name(NULL, "EC", NULL);
+		char group[] = "prime256v1";
+		OSSL_PARAM gparams[] = {
+			OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME,
+					group, strlen(group) + 1),
+			OSSL_PARAM_construct_end()
+		};
+		EVP_PKEY *soft = NULL;
+		if (!gctx || EVP_PKEY_keygen_init(gctx) <= 0 ||
+				EVP_PKEY_CTX_set_params(gctx, gparams) <= 0 ||
+				EVP_PKEY_keygen(gctx, &soft) <= 0) {
+			fprintf(stderr, "software EC generation FAILED\n");
+			ERR_print_errors_fp(stderr);
+			return 1;
+		}
+		EVP_PKEY_CTX_free(gctx);
+		char gname[64] = {};
+		unsigned char pub[128];
+		size_t publen = sizeof pub;
+		OSSL_PARAM qparams[] = {
+			OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME,
+					gname, sizeof gname),
+			OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY,
+					pub, sizeof pub),
+			OSSL_PARAM_construct_end()
+		};
+		if (EVP_PKEY_get_params(soft, qparams) <= 0 || gname[0] == '\0' ||
+				pub[0] != 0x04) {
+			fprintf(stderr, "EC group/pub extraction FAILED\n");
+			ERR_print_errors_fp(stderr);
+			return 1;
+		}
+		/* get_params does not shrink data_size: P-256 uncompressed
+		 * point is 65 bytes */
+		publen = 65;
+		EVP_PKEY *pkec = pkcs11_provider_ec_key(gname, pub, publen, NULL,
+				CK_INVALID_HANDLE, CK_INVALID_HANDLE);
+		if (!pkec) {
+			fprintf(stderr, "provider EC key creation FAILED\n");
+			ERR_print_errors_fp(stderr);
+			return 1;
+		}
+		char pgname[64] = {};
+		unsigned char ppub[128];
+		size_t ppublen = sizeof ppub;
+		OSSL_PARAM pqparams[] = {
+			OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME,
+					pgname, sizeof pgname),
+			OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_PUB_KEY,
+					ppub, sizeof ppub),
+			OSSL_PARAM_construct_end()
+		};
+		ppublen = 65;
+		if (EVP_PKEY_get_bits(pkec) != 256 ||
+				EVP_PKEY_id(pkec) != EVP_PKEY_EC ||
+				EVP_PKEY_get_params(pkec, pqparams) <= 0 ||
+				strcmp(pgname, gname) != 0 ||
+				ppub[0] != 0x04 ||
+				memcmp(ppub, pub, publen) != 0) {
+			fprintf(stderr, "provider EC params wrong\n");
+			return 1;
+		}
+		printf("EC keymgmt (P-256, group and public point round-trip): OK\n");
+		EVP_PKEY_free(pkec);
+		EVP_PKEY_free(soft);
 	}
 
 	/* tamper check */

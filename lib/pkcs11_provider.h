@@ -20,6 +20,7 @@
 #if XCA_HAS_PROVIDERS
 
 #include <openssl/evp.h>
+#include <openssl/bn.h>
 #include "opensc-pkcs11.h"
 
 /* Create a provider-native ED25519 EVP_PKEY whose signature operations
@@ -37,6 +38,16 @@
  * it afterwards. On failure NULL is returned and the session is left
  * untouched. Without the flag the session must outlive the key. */
 EVP_PKEY *pkcs11_provider_key(const unsigned char *pub, size_t publen,
+			CK_FUNCTION_LIST_PTR fl, CK_SESSION_HANDLE session,
+			CK_OBJECT_HANDLE object, bool own_session = false);
+
+/* RSA / EC variants: n and e (BIGNUM) or group name + uncompressed
+ * public point. Same session-ownership rules as above. */
+EVP_PKEY *pkcs11_provider_rsa_key(const BIGNUM *n, const BIGNUM *e,
+			CK_FUNCTION_LIST_PTR fl, CK_SESSION_HANDLE session,
+			CK_OBJECT_HANDLE object, bool own_session = false);
+EVP_PKEY *pkcs11_provider_ec_key(const char *group,
+			const unsigned char *pub, size_t publen,
 			CK_FUNCTION_LIST_PTR fl, CK_SESSION_HANDLE session,
 			CK_OBJECT_HANDLE object, bool own_session = false);
 
