@@ -515,10 +515,9 @@ static int p11_sig_digest_sign(void *sigctx, unsigned char *sig,
 }
 
 
-static int p11_sig_digest_sign_update(void *sigctx,
-			const unsigned char *data, size_t datalen)
+static int p11_accumulate(p11sigctx *ctx, const unsigned char *data,
+		size_t datalen)
 {
-	p11sigctx *ctx = (p11sigctx *)sigctx;
 	unsigned char *buf;
 	size_t cap;
 
@@ -554,6 +553,12 @@ static int p11_sig_digest_sign_update(void *sigctx,
 	return 1;
 }
 
+
+static int p11_sig_digest_sign_update(void *sigctx,
+			const unsigned char *data, size_t datalen)
+{
+	return p11_accumulate((p11sigctx *)sigctx, data, datalen);
+}
 
 static int p11_sig_digest_sign_final(void *sigctx, unsigned char *sig,
 			size_t *siglen, size_t sigsize)
@@ -839,14 +844,10 @@ static int p11_rsa_digest_sign_init(void *sigctx, const char *mdname,
 	ctx->saltlen = -1;
 	snprintf(ctx->mgf1, sizeof ctx->mgf1, "%s", mdname);
 	parse_rsa_params(ctx, params);
+	/* Validate the digest name now; hashing happens in final. */
 	md = EVP_MD_fetch(OSSL_LIB_CTX_get0_global_default(), mdname, NULL);
 	if (md == NULL)
 		return 0;
-	ctx->mdctx = EVP_MD_CTX_new();
-	if (ctx->mdctx == NULL || EVP_DigestInit_ex(ctx->mdctx, md, NULL) <= 0) {
-		EVP_MD_free(md);
-		return 0;
-	}
 	EVP_MD_free(md);
 	return 1;
 }
@@ -854,10 +855,7 @@ static int p11_rsa_digest_sign_init(void *sigctx, const char *mdname,
 static int p11_rsa_digest_sign_update(void *sigctx,
 			const unsigned char *data, size_t datalen)
 {
-	p11sigctx *ctx = (p11sigctx *)sigctx;
-	if (ctx == NULL || ctx->mdctx == NULL)
-		return 0;
-	return EVP_DigestUpdate(ctx->mdctx, data, datalen) > 0;
+	return p11_accumulate((p11sigctx *)sigctx, data, datalen);
 }
 
 static int p11_rsa_digest_sign_final(void *sigctx, unsigned char *sig,
@@ -866,16 +864,29 @@ static int p11_rsa_digest_sign_final(void *sigctx, unsigned char *sig,
 	p11sigctx *ctx = (p11sigctx *)sigctx;
 	unsigned char digest[64];
 	unsigned int dlen = 0;
+	EVP_MD *md;
+	EVP_MD_CTX *mdctx;
+	int ok;
 
-	if (ctx == NULL || ctx->mdctx == NULL)
+	if (ctx == NULL)
 		return 0;
 	if (sig == NULL) {
-		/* size query only: leave the digest state untouched so a
-		 * following final call with a buffer still works */
 		*siglen = (size_t)BN_num_bytes(ctx->key->n);
 		return 1;
 	}
-	if (EVP_DigestFinal_ex(ctx->mdctx, digest, &dlen) <= 0)
+	/* Re-hash the buffered message on every final call: some
+	 * OpenSSL versions finalize the EVP_MD_CTX on a size query
+	 * and never call digest_sign_final again with a buffer. */
+	md = EVP_MD_fetch(OSSL_LIB_CTX_get0_global_default(), ctx->mdname, NULL);
+	if (md == NULL)
+		return 0;
+	mdctx = EVP_MD_CTX_new();
+	ok = mdctx != NULL && EVP_DigestInit_ex(mdctx, md, NULL) > 0 &&
+		EVP_DigestUpdate(mdctx, ctx->msg, ctx->len) > 0 &&
+		EVP_DigestFinal_ex(mdctx, digest, &dlen) > 0;
+	EVP_MD_free(md);
+	EVP_MD_CTX_free(mdctx);
+	if (!ok)
 		return 0;
 	return rsa_sign_digest(ctx, sig, siglen, sigsize, digest, dlen);
 }
@@ -1146,11 +1157,6 @@ static int p11_ec_digest_sign_init(void *sigctx, const char *mdname,
 	md = EVP_MD_fetch(OSSL_LIB_CTX_get0_global_default(), mdname, NULL);
 	if (md == NULL)
 		return 0;
-	ctx->mdctx = EVP_MD_CTX_new();
-	if (ctx->mdctx == NULL || EVP_DigestInit_ex(ctx->mdctx, md, NULL) <= 0) {
-		EVP_MD_free(md);
-		return 0;
-	}
 	EVP_MD_free(md);
 	return 1;
 }
@@ -1158,10 +1164,7 @@ static int p11_ec_digest_sign_init(void *sigctx, const char *mdname,
 static int p11_ec_digest_sign_update(void *sigctx,
 			const unsigned char *data, size_t datalen)
 {
-	p11sigctx *ctx = (p11sigctx *)sigctx;
-	if (ctx == NULL || ctx->mdctx == NULL)
-		return 0;
-	return EVP_DigestUpdate(ctx->mdctx, data, datalen) > 0;
+	return p11_accumulate((p11sigctx *)sigctx, data, datalen);
 }
 
 /* Sign a digest with CKM_ECDSA; token returns r || s, convert to DER. */
@@ -1242,15 +1245,27 @@ static int p11_ec_digest_sign_final(void *sigctx, unsigned char *sig,
 	p11sigctx *ctx = (p11sigctx *)sigctx;
 	unsigned char digest[64];
 	unsigned int dlen = 0;
+	EVP_MD *md;
+	EVP_MD_CTX *mdctx;
+	int ok;
 
-	if (ctx == NULL || ctx->mdctx == NULL)
+	if (ctx == NULL)
 		return 0;
 	if (sig == NULL) {
 		*siglen = (size_t)((ctx->key->publen > 1 ?
 				(ctx->key->publen - 1) / 2 : 32) * 2 + 9);
 		return 1;
 	}
-	if (EVP_DigestFinal_ex(ctx->mdctx, digest, &dlen) <= 0)
+	md = EVP_MD_fetch(OSSL_LIB_CTX_get0_global_default(), ctx->mdname, NULL);
+	if (md == NULL)
+		return 0;
+	mdctx = EVP_MD_CTX_new();
+	ok = mdctx != NULL && EVP_DigestInit_ex(mdctx, md, NULL) > 0 &&
+		EVP_DigestUpdate(mdctx, ctx->msg, ctx->len) > 0 &&
+		EVP_DigestFinal_ex(mdctx, digest, &dlen) > 0;
+	EVP_MD_free(md);
+	EVP_MD_CTX_free(mdctx);
+	if (!ok)
 		return 0;
 	return ec_sign_digest(ctx, sig, siglen, sigsize, digest, dlen);
 }
