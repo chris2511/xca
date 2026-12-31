@@ -5,8 +5,9 @@
  * All rights reserved.
  */
 
-/* I will replace the ENGINE code by a PROVIDER in the future.
- * Suppress deprecation warnings for now in this file.
+/* The legacy RSA/DSA/EC method tables are deprecated and will be
+ * replaced by a PROVIDER. Suppress deprecation warnings for now in
+ * this file.
  */
 #define OPENSSL_SUPPRESS_DEPRECATED 1
 
@@ -814,90 +815,6 @@ static EC_KEY_METHOD *setup_ec_key_meth()
 }
 
 
-#if defined(EVP_PKEY_ED25519) && !XCA_HAS_PROVIDERS
-
-#include <openssl/engine.h>
-
-static EVP_PKEY_METHOD *p11_eddsa_method;
-
-// Shared between libressl and openssl
-static int eng_idx = -1;
-static int eng_finish(ENGINE *e)
-{
-	pkcs11 *p11 = (pkcs11 *)ENGINE_get_ex_data(e, eng_idx);
-	delete p11;
-	ENGINE_set_ex_data(e, eng_idx, NULL);
-	return 1;
-}
-
-static int eng_pmeth_copy(EVP_PKEY_CTX *dst, const EVP_PKEY_CTX *src)
-{
-	void *p = EVP_PKEY_CTX_get_app_data((EVP_PKEY_CTX *)src);
-	EVP_PKEY_CTX_set_app_data(dst,  p);
-	return 1;
-}
-
-static int eddsa_eng_meths(ENGINE *e, EVP_PKEY_METHOD **m, const int **nids, int nid)
-{
-	static const int my_nids[] = {EVP_PKEY_ED25519 };
-	(void)e;
-	if (m) {
-		switch (nid) {
-		case EVP_PKEY_ED25519:
-			*m = p11_eddsa_method;
-			return 1;
-		return 0;
-	    }
-	}
-	if (nids) {
-		*nids = my_nids;
-		return ARRAY_SIZE(my_nids);
-	}
-	return -1;
-
-}
-
-static int eng_pmeth_sign_eddsa(EVP_MD_CTX *ctx,
-			unsigned char *sig, size_t *siglen,
-			const unsigned char *tbs, size_t tbslen)
-{
-	int len, ret = -1;
-	unsigned char rs_buf[64];
-	EVP_PKEY *pkey = EVP_PKEY_CTX_get0_pkey(EVP_MD_CTX_pkey_ctx(ctx));
-	pkcs11 *p11 = (pkcs11 *)ENGINE_get_ex_data(EVP_PKEY_get0_engine(pkey), eng_idx);
-	*siglen = EVP_PKEY_size(pkey);
-	if (sig == NULL) {
-	    // caller needs only size
-	    ret = 1;
-	    goto out;
-	}
-
-	// siglen is unsigned and can' cope with -1 as return value
-	len = p11->encrypt(tbslen, tbs, rs_buf, sizeof rs_buf, CKM_EDDSA);
-	if ((len & 0x01) || (*siglen != (size_t)len)) // Must be even
-		goto out;
-	memcpy(sig, rs_buf, len);
-	*siglen = len;
-	ret = 1;
- out:
-	ign_openssl_error();
-	return ret;
-}
-
-static int eng_pmeth_ctrl_eddsa(EVP_PKEY_CTX *, int type, int p1, void *p2)
-{
-	(void)p1;
-	switch (type) {
-	case EVP_PKEY_CTRL_MD:
-		if (p2 == NULL || (const EVP_MD *)p2 == EVP_md_null())
-		    return 1;
-		ECerr(EC_F_PKEY_ECD_CTRL, EC_R_INVALID_DIGEST_TYPE);
-		return 0;
-	}
-	qWarning() << "EC Don't call me" << type;
-	return -2;
-}
-#endif
 #endif
 
 EVP_PKEY *pkcs11::getPrivateKey(EVP_PKEY *pub, CK_OBJECT_HANDLE obj)
@@ -907,34 +824,6 @@ EVP_PKEY *pkcs11::getPrivateKey(EVP_PKEY *pub, CK_OBJECT_HANDLE obj)
 #ifndef OPENSSL_NO_EC
 	static EC_KEY_METHOD *ec_key_meth = NULL;
 	EC_KEY *ec;
-#if defined(EVP_PKEY_ED25519) && !XCA_HAS_PROVIDERS
-	static ENGINE *e = NULL;
-
-	if (!e) {
-		e = ENGINE_new();
-		Q_CHECK_PTR(e);
-
-		ENGINE_set_pkey_meths(e, eddsa_eng_meths);
-		ENGINE_set_finish_function(e, eng_finish);
-		if (eng_idx == -1)
-			eng_idx = ENGINE_get_ex_new_index(0, NULL, NULL, NULL, 0);
-		ENGINE_set_ex_data(e, eng_idx, NULL);
-		// Why is engine attached to pubkey? I'm commenting it, as I do
-		// not want it to be attached to RSA/DSA/EC
-		//CRYPTO_add(&pub->references, 1, CRYPTO_LOCK_EVP_PKEY);
-		//pub->engine = e;
-
-		if (!p11_eddsa_method) {
-			p11_eddsa_method = EVP_PKEY_meth_new(EVP_PKEY_ED25519,
-					EVP_PKEY_FLAG_SIGCTX_CUSTOM);
-			EVP_PKEY_meth_set_digestsign(p11_eddsa_method,
-					eng_pmeth_sign_eddsa);
-			EVP_PKEY_meth_set_ctrl(p11_eddsa_method,
-					eng_pmeth_ctrl_eddsa, NULL);
-			EVP_PKEY_meth_set_copy(p11_eddsa_method, eng_pmeth_copy);
-		}
-	}
-#endif
 #endif
 	RSA *rsa;
 	DSA *dsa;
@@ -1020,30 +909,16 @@ EVP_PKEY *pkcs11::getPrivateKey(EVP_PKEY *pub, CK_OBJECT_HANDLE obj)
 		}
 		openssl_error();
 #else
-#if OPENSSL_VERSION_NUMBER < 0x40000000L
-		if (ENGINE_get_ex_data(e, eng_idx))
-			qWarning() << "We forgot to free the previous Card key.";
-		ENGINE_set_ex_data(e, eng_idx, this);
-		p11obj = obj;
+		/* Without a provider (OpenSSL < 3.0, LibreSSL) the key can
+		 * only be used as a public key, as before. */
 		EVP_PKEY_get_raw_public_key(pub, NULL, &len);
 		unsigned char *pubkey = (unsigned char *)OPENSSL_malloc(len);
 		Q_CHECK_PTR(pubkey);
 		EVP_PKEY_get_raw_public_key(pub, pubkey, &len);
-		evp = EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, e, pubkey, len);
+		evp = EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, NULL,
+				pubkey, len);
 		openssl_error();
 		OPENSSL_free(pubkey);
-		//EVP_PKEY_set1_engine(evp, e);
-#else
-		p11obj = obj;
-		EVP_PKEY_get_raw_public_key(pub, NULL, &len);
-		unsigned char *pubkey = (unsigned char *)OPENSSL_malloc(len);
-		Q_CHECK_PTR(pubkey);
-		EVP_PKEY_get_raw_public_key(pub, pubkey, &len);
-		evp = EVP_PKEY_new_raw_public_key_ex(OSSL_LIB_CTX_get0_global_default(),
-			"ED25519", NULL, pubkey, len);
-		openssl_error();
-		OPENSSL_free(pubkey);
-#endif
 #endif
 		break;
 #endif
