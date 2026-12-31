@@ -5,9 +5,10 @@
  * All rights reserved.
  */
 
-/* The legacy RSA/DSA/EC method tables are deprecated and will be
- * replaced by a PROVIDER. Suppress deprecation warnings for now in
- * this file.
+/* On OpenSSL >= 3.0 token keys go through the in-process PROVIDER
+ * (see pkcs11_provider.cpp). The legacy method tables remain only
+ * for builds without provider support (OpenSSL < 3.0, LibreSSL).
+ * Suppress deprecation warnings for now in this file.
  */
 #define OPENSSL_SUPPRESS_DEPRECATED 1
 
@@ -25,6 +26,10 @@
 #include <openssl/opensslv.h>
 #include <openssl/rand.h>
 #include <openssl/evp.h>
+#if XCA_HAS_PROVIDERS
+#include <openssl/core_names.h>
+#include <openssl/params.h>
+#endif
 #include <QThread>
 
 #include "PwDialogCore.h"
@@ -610,223 +615,8 @@ QList<CK_OBJECT_HANDLE> pkcs11::objectList(pk11_attlist &atts) const
 	return list;
 }
 
-int pkcs11::decrypt(int flen, const unsigned char *from,
-			unsigned char *to, int tolen, unsigned long m)
-{
-	CK_MECHANISM mech;
-	CK_ULONG size = tolen;
-	CK_RV rv;
-
-	memset(&mech, 0, sizeof(mech));
-	mech.mechanism = m;
-
-	CALL_P11_C(p11slot.lib, C_DecryptInit, session, &mech, p11obj);
-	if (rv == CKR_OK)
-		CALL_P11_C(p11slot.lib, C_Decrypt, session,
-			(CK_BYTE *)from, flen, to, &size);
-
-	if (rv != CKR_OK) {
-		qDebug() << "Error: C_Decrypt(init):"
-			 << pk11errorString(rv);
-		return -1;
-	}
-	return size;
-}
-
-int pkcs11::encrypt(int flen, const unsigned char *from,
-	unsigned char *to, int tolen, unsigned long m)
-{
-	CK_MECHANISM mech;
-	CK_ULONG size = tolen;
-	CK_RV rv;
-
-	memset(&mech, 0, sizeof(mech));
-	mech.mechanism = m;
-
-	CALL_P11_C(p11slot.lib, C_SignInit, session, &mech, p11obj);
-	if (rv == CKR_OK)
-		CALL_P11_C(p11slot.lib, C_Sign, session,
-				(CK_BYTE *)from, flen, to, &size);
-
-	if (rv != CKR_OK) {
-		qDebug() << "Error: C_Sign(init):"
-			 << pk11errorString(rv);
-		return -1;
-	}
-	return size;
-}
-
-static int rsa_privdata_free(RSA *rsa)
-{
-	pkcs11 *priv = (pkcs11*)RSA_get_app_data(rsa);
-	delete priv;
-	return 0;
-}
-
-static int rsa_encrypt(int flen, const unsigned char *from,
-			unsigned char *to, RSA * rsa, int padding)
-{
-	pkcs11 *priv = (pkcs11*)RSA_get_app_data(rsa);
-	const BIGNUM *n = NULL;
-
-	if (padding != RSA_PKCS1_PADDING) {
-		return -1;
-	}
-	RSA_get0_key(rsa, &n, NULL, NULL);
-	return priv->encrypt(flen, from, to, BN_num_bytes(n), CKM_RSA_PKCS);
-}
-
-static int rsa_decrypt(int flen, const unsigned char *from,
-			unsigned char *to, RSA * rsa, int padding)
-{
-	pkcs11 *priv = (pkcs11*)RSA_get_app_data(rsa);
-
-	if (padding != RSA_PKCS1_PADDING) {
-		return -1;
-	}
-	return priv->decrypt(flen, from, to, flen, CKM_RSA_PKCS);
-}
-
-static int dsa_privdata_free(DSA *dsa)
-{
-	pkcs11 *p11 = (pkcs11*)DSA_get_ex_data(dsa, 0);
-	delete p11;
-	return 0;
-}
-
-static DSA_SIG *dsa_sign(const unsigned char *dgst, int dlen, DSA *dsa)
-{
-	int len, rs_len;
-	unsigned char rs_buf[128];
-	pkcs11 *p11 = (pkcs11*)DSA_get_ex_data(dsa, 0);
-	DSA_SIG *dsa_sig = DSA_SIG_new();
-	BIGNUM *r, *s;
-
-	// siglen is unsigned and can't cope with -1 as return value
-	len = p11->encrypt(dlen, dgst, rs_buf, sizeof rs_buf, CKM_DSA);
-	if (len & 0x01) // Must be even
-		goto out;
-
-	rs_len = len / 2;
-	r = BN_bin2bn(rs_buf, rs_len, NULL);
-	s = BN_bin2bn(rs_buf + rs_len, rs_len, NULL);
-	DSA_SIG_set0(dsa_sig, r, s);
-	if (r && s)
-		return dsa_sig;
-out:
-	DSA_SIG_free(dsa_sig);
-	ign_openssl_error();
-	return NULL;
-}
-
-#ifndef OPENSSL_NO_EC
-
-static void ec_privdata_free(EC_KEY *ec)
-{
-	pkcs11 *p11 = (pkcs11*)EC_KEY_get_ex_data(ec, 0);
-	delete p11;
-}
-
-static int ec_sign_setup(EC_KEY *ec, BN_CTX *ctx, BIGNUM **kinvp, BIGNUM **rp)
-{
-	(void) ec;
-	(void) ctx;
-	(void) kinvp;
-	(void) rp;
-	return 1;
-}
-
-static ECDSA_SIG *ec_do_sign(const unsigned char *dgst, int dgst_len,
-			 const BIGNUM *in_kinv, const BIGNUM *in_r, EC_KEY *ec)
-{
-	int len, rs_len;
-	unsigned char rs_buf[512];
-	ECDSA_SIG *ec_sig = ECDSA_SIG_new();
-	pkcs11 *p11 = (pkcs11 *) EC_KEY_get_ex_data(ec, 0);
-	BIGNUM *r, *s;
-
-	(void) in_kinv;
-	(void) in_r;
-
-	// siglen is unsigned and can' cope with -1 as return value
-	len = p11->encrypt(dgst_len, dgst, rs_buf, sizeof rs_buf, CKM_ECDSA);
-	if (len & 0x01) // Must be even
-		goto out;
-	/* The buffer contains r and s concatenated
-	 * Both of equal size
-	 * pkcs-11v2-20.pdf chapter 12.13.1, page 232
-	 */
-	rs_len = len / 2;
-	r = BN_bin2bn(rs_buf, rs_len, NULL);
-	s = BN_bin2bn(rs_buf + rs_len, rs_len, NULL);
-	ECDSA_SIG_set0(ec_sig, r, s);
-	if (r && s)
-		return ec_sig;
-
-out:
-	ECDSA_SIG_free(ec_sig);
-	ign_openssl_error();
-	return NULL;
-}
-
-static int ec_sign(int type, const unsigned char *dgst, int dlen,
-			   unsigned char *sig, unsigned int *siglen,
-			   const BIGNUM *kinv, const BIGNUM *r, EC_KEY *ec)
-{
-	ECDSA_SIG *ec_sig;
-	int ret = 0;
-	int len;
-
-	(void) type;
-	ec_sig = ec_do_sign(dgst, dlen, kinv, r, ec);
-	if (!ec_sig)
-		return 0;
-
-	len = i2d_ECDSA_SIG(ec_sig, &sig);
-	if (len <= 0)
-		goto out;
-	*siglen = len;
-	ret = 1;
-out:
-	ECDSA_SIG_free(ec_sig);
-	ign_openssl_error();
-	return ret;
-}
-
-static EC_KEY_METHOD *setup_ec_key_meth()
-{
-	EC_KEY_METHOD *ec_key_meth;
-	int (*ec_init_proc)(EC_KEY *key);
-	void (*ec_finish_proc)(EC_KEY *key);
-	int (*ec_copy_proc)(EC_KEY *dest, const EC_KEY *src);
-	int (*ec_set_group_proc)(EC_KEY *key, const EC_GROUP *grp);
-	int (*ec_set_private_proc)(EC_KEY *key, const BIGNUM *priv_key);
-	int (*ec_set_public_proc)(EC_KEY *key, const EC_POINT *pub_key);
-
-	ec_key_meth = EC_KEY_METHOD_new(EC_KEY_get_default_method());
-	EC_KEY_METHOD_set_sign(ec_key_meth, ec_sign, ec_sign_setup, ec_do_sign);
-	EC_KEY_METHOD_get_init(ec_key_meth, &ec_init_proc, &ec_finish_proc,
-				&ec_copy_proc, &ec_set_group_proc,
-				&ec_set_private_proc, &ec_set_public_proc);
-	EC_KEY_METHOD_set_init(ec_key_meth, ec_init_proc, ec_privdata_free,
-				ec_copy_proc, ec_set_group_proc,
-				ec_set_private_proc, ec_set_public_proc);
-	return ec_key_meth;
-}
-
-
-#endif
-
 EVP_PKEY *pkcs11::getPrivateKey(EVP_PKEY *pub, CK_OBJECT_HANDLE obj)
 {
-	static RSA_METHOD *rsa_meth = NULL;
-	static DSA_METHOD *dsa_meth = NULL;
-#ifndef OPENSSL_NO_EC
-	static EC_KEY_METHOD *ec_key_meth = NULL;
-	EC_KEY *ec;
-#endif
-	RSA *rsa;
-	DSA *dsa;
 	EVP_PKEY *evp = NULL;
 	int keytype;
 
@@ -836,49 +626,92 @@ EVP_PKEY *pkcs11::getPrivateKey(EVP_PKEY *pub, CK_OBJECT_HANDLE obj)
 
 	switch (EVP_PKEY_type(keytype)) {
 	case EVP_PKEY_RSA:
-		rsa = RSAPublicKey_dup(EVP_PKEY_get0_RSA(pub));
-		openssl_error();
-		if (!rsa_meth) {
-			rsa_meth = RSA_meth_dup(RSA_get_default_method());
-			RSA_meth_set_priv_enc(rsa_meth, rsa_encrypt);
-			RSA_meth_set_priv_dec(rsa_meth, rsa_decrypt);
-			RSA_meth_set_finish(rsa_meth, rsa_privdata_free);
+#if XCA_HAS_PROVIDERS
+		{
+			OSSL_PARAM *todata = NULL;
+			BIGNUM *n = NULL, *e = NULL;
+
+			if (EVP_PKEY_todata(pub, OSSL_KEYMGMT_SELECT_PUBLIC_KEY,
+					&todata) <= 0 ||
+					!OSSL_PARAM_get_BN(OSSL_PARAM_locate_const(todata,
+							OSSL_PKEY_PARAM_RSA_N), &n) ||
+					!OSSL_PARAM_get_BN(OSSL_PARAM_locate_const(todata,
+							OSSL_PKEY_PARAM_RSA_E), &e)) {
+				openssl_error();
+				return NULL;
+			}
+			OSSL_PARAM_free(todata);
+			p11obj = obj;
+			evp = pkcs11_provider_rsa_key(n, e, p11slot.lib->ptr(),
+					session, obj, true);
+			BN_free(n);
+			BN_free(e);
+			if (evp) {
+				/* The provider key owns the session and closes
+				 * it when it is freed: this object is not
+				 * referenced by the key and can go away. */
+				session = CK_INVALID_HANDLE;
+				delete this;
+			}
+			openssl_error();
 		}
-		p11obj = obj;
-		RSA_set_method(rsa, rsa_meth);
-		RSA_set_app_data(rsa, this);
-		evp = EVP_PKEY_new();
-		openssl_error();
-		EVP_PKEY_assign_RSA(evp, rsa);
-		break;
-	case EVP_PKEY_DSA:
-		dsa = DSAparams_dup(EVP_PKEY_get0_DSA(pub));
-		openssl_error();
-		if (!dsa_meth) {
-			dsa_meth = DSA_meth_dup(DSA_get_default_method());
-			DSA_meth_set_sign(dsa_meth, dsa_sign);
-			DSA_meth_set_finish(dsa_meth, dsa_privdata_free);
+#else
+		{
+			RSA *rsa = RSAPublicKey_dup(EVP_PKEY_get0_RSA(pub));
+			openssl_error();
+			p11obj = obj;
+			evp = EVP_PKEY_new();
+			openssl_error();
+			EVP_PKEY_assign_RSA(evp, rsa);
 		}
-		p11obj = obj;
-		DSA_set_method(dsa, dsa_meth);
-		DSA_set_ex_data(dsa, 0, this);
-		evp = EVP_PKEY_new();
-		openssl_error();
-		EVP_PKEY_assign_DSA(evp, dsa);
+#endif
 		break;
 #ifndef OPENSSL_NO_EC
 	case EVP_PKEY_EC:
-		ec = EC_KEY_dup(EVP_PKEY_get0_EC_KEY(pub));
-		openssl_error();
-		if (!ec_key_meth) {
-			ec_key_meth = setup_ec_key_meth();
+#if XCA_HAS_PROVIDERS
+		{
+			char group[64] = {};
+			unsigned char pubkey[256];
+			size_t publen;
+			OSSL_PARAM qparams[] = {
+				OSSL_PARAM_construct_utf8_string(
+						OSSL_PKEY_PARAM_GROUP_NAME, group,
+						sizeof group),
+				OSSL_PARAM_construct_octet_string(
+						OSSL_PKEY_PARAM_PUB_KEY, pubkey,
+						sizeof pubkey),
+				OSSL_PARAM_construct_end()
+			};
+
+			if (EVP_PKEY_get_params(pub, qparams) <= 0 ||
+					group[0] == '\0' || pubkey[0] != 0x04) {
+				openssl_error();
+				return NULL;
+			}
+			/* get_params does not shrink data_size: uncompressed
+			 * point length follows from the key size */
+			publen = (size_t)(1 + 2 * ((EVP_PKEY_get_bits(pub) + 7) / 8));
+			if (publen > sizeof pubkey)
+				return NULL;
+			p11obj = obj;
+			evp = pkcs11_provider_ec_key(group, pubkey, publen,
+					p11slot.lib->ptr(), session, obj, true);
+			if (evp) {
+				session = CK_INVALID_HANDLE;
+				delete this;
+			}
+			openssl_error();
 		}
-		p11obj = obj;
-		EC_KEY_set_method(ec, ec_key_meth);
-		EC_KEY_set_ex_data(ec, 0, this);
-		evp = EVP_PKEY_new();
-		openssl_error();
-		EVP_PKEY_assign_EC_KEY(evp, ec);
+#else
+		{
+			EC_KEY *ec = EC_KEY_dup(EVP_PKEY_get0_EC_KEY(pub));
+			openssl_error();
+			p11obj = obj;
+			evp = EVP_PKEY_new();
+			openssl_error();
+			EVP_PKEY_assign_EC_KEY(evp, ec);
+		}
+#endif
 		break;
 #ifdef EVP_PKEY_ED25519
 	case EVP_PKEY_ED25519:
@@ -889,17 +722,19 @@ EVP_PKEY *pkcs11::getPrivateKey(EVP_PKEY *pub, CK_OBJECT_HANDLE obj)
 			throw errorEx(QObject::tr(
 				"Failed to get the raw public key"));
 		}
-		unsigned char *pubkey = (unsigned char *)OPENSSL_malloc(len);
-		Q_CHECK_PTR(pubkey);
-		if (EVP_PKEY_get_raw_public_key(pub, pubkey, &len) <= 0) {
+		{
+			unsigned char *pubkey = (unsigned char *)OPENSSL_malloc(len);
+			Q_CHECK_PTR(pubkey);
+			if (EVP_PKEY_get_raw_public_key(pub, pubkey, &len) <= 0) {
+				OPENSSL_free(pubkey);
+				throw errorEx(QObject::tr(
+					"Failed to get the raw public key"));
+			}
+			p11obj = obj;
+			evp = pkcs11_provider_key(pubkey, len, p11slot.lib->ptr(),
+						session, obj, true);
 			OPENSSL_free(pubkey);
-			throw errorEx(QObject::tr(
-				"Failed to get the raw public key"));
 		}
-		p11obj = obj;
-		evp = pkcs11_provider_key(pubkey, len, p11slot.lib->ptr(),
-					session, obj, true);
-		OPENSSL_free(pubkey);
 		if (evp) {
 			/* The provider key owns the session and closes it
 			 * when it is freed: this object is not referenced
@@ -912,13 +747,15 @@ EVP_PKEY *pkcs11::getPrivateKey(EVP_PKEY *pub, CK_OBJECT_HANDLE obj)
 		/* Without a provider (OpenSSL < 3.0, LibreSSL) the key can
 		 * only be used as a public key, as before. */
 		EVP_PKEY_get_raw_public_key(pub, NULL, &len);
-		unsigned char *pubkey = (unsigned char *)OPENSSL_malloc(len);
-		Q_CHECK_PTR(pubkey);
-		EVP_PKEY_get_raw_public_key(pub, pubkey, &len);
-		evp = EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, NULL,
-				pubkey, len);
-		openssl_error();
-		OPENSSL_free(pubkey);
+		{
+			unsigned char *pubkey = (unsigned char *)OPENSSL_malloc(len);
+			Q_CHECK_PTR(pubkey);
+			EVP_PKEY_get_raw_public_key(pub, pubkey, &len);
+			evp = EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, NULL,
+					pubkey, len);
+			openssl_error();
+			OPENSSL_free(pubkey);
+		}
 #endif
 		break;
 #endif
