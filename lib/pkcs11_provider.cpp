@@ -25,6 +25,7 @@
 #include <openssl/evp.h>
 #include <openssl/bn.h>
 #include <openssl/rsa.h>
+#include <openssl/ecdsa.h>
 #include <cstdio>
 #include <openssl/err.h>
 #include <cstring>
@@ -1116,6 +1117,234 @@ static const OSSL_DISPATCH p11_sig_rsa_functions[] = {
 	{ 0, NULL }
 };
 
+/* ---------------- EC (ECDSA) signature ---------------- */
+
+static int p11_ec_digest_sign_init(void *sigctx, const char *mdname,
+			void *provkey, const OSSL_PARAM params[])
+{
+	p11sigctx *ctx = (p11sigctx *)sigctx;
+	EVP_MD *md;
+
+	(void)params;
+	if (provkey == NULL || ((p11key *)provkey)->type != P11_EC ||
+			mdname == NULL)
+		return 0;
+	ctx->key = (p11key *)provkey;
+	ctx->mdname = OPENSSL_strdup(mdname);
+	if (ctx->mdname == NULL)
+		return 0;
+	md = EVP_MD_fetch(OSSL_LIB_CTX_get0_global_default(), mdname, NULL);
+	if (md == NULL)
+		return 0;
+	ctx->mdctx = EVP_MD_CTX_new();
+	if (ctx->mdctx == NULL || EVP_DigestInit_ex(ctx->mdctx, md, NULL) <= 0) {
+		EVP_MD_free(md);
+		return 0;
+	}
+	EVP_MD_free(md);
+	return 1;
+}
+
+static int p11_ec_digest_sign_update(void *sigctx,
+			const unsigned char *data, size_t datalen)
+{
+	p11sigctx *ctx = (p11sigctx *)sigctx;
+	if (ctx == NULL || ctx->mdctx == NULL)
+		return 0;
+	return EVP_DigestUpdate(ctx->mdctx, data, datalen) > 0;
+}
+
+/* Sign a digest with CKM_ECDSA; token returns r || s, convert to DER. */
+static int ec_sign_digest(p11sigctx *ctx, unsigned char *sig,
+		size_t *siglen, size_t sigsize,
+		const unsigned char *digest, size_t dlen)
+{
+	p11tok *t = &ctx->key->tok;
+	CK_MECHANISM mech;
+	CK_BYTE buf[128];
+	CK_ULONG size = sizeof buf;
+	CK_RV rv;
+	BIGNUM *r, *s;
+	ECDSA_SIG *esig;
+	unsigned char *der = NULL;
+	int derlen;
+
+	if (sig == NULL) {
+		/* upper bound: two coordinates + DER overhead */
+		*siglen = (size_t)((ctx->key->publen > 1 ? (ctx->key->publen - 1) / 2 : 32) * 2 + 9);
+		return 1;
+	}
+	memset(&mech, 0, sizeof mech);
+	mech.mechanism = CKM_ECDSA;
+	rv = t->fl->C_SignInit(t->session, &mech, t->object);
+	if (rv != CKR_OK) {
+		ERR_raise_data(ERR_LIB_PROV, ERR_R_INTERNAL_ERROR,
+				"C_SignInit failed, rv=%lu", (unsigned long)rv);
+		return 0;
+	}
+	rv = t->fl->C_Sign(t->session, (CK_BYTE *)digest, (CK_ULONG)dlen,
+			buf, &size);
+	if (rv != CKR_OK) {
+		ERR_raise_data(ERR_LIB_PROV, ERR_R_INTERNAL_ERROR,
+				"C_Sign failed, rv=%lu", (unsigned long)rv);
+		return 0;
+	}
+	/* r || s: each coordinate is (publen-1)/2 bytes */
+	{
+		size_t coord = ctx->key->publen > 1 ? (ctx->key->publen - 1) / 2 : 0;
+		if (coord == 0 || size != coord * 2) {
+			ERR_raise(ERR_LIB_PROV, ERR_R_INTERNAL_ERROR);
+			return 0;
+		}
+		r = BN_bin2bn(buf, (int)coord, NULL);
+		s = BN_bin2bn(buf + coord, (int)coord, NULL);
+		if (r == NULL || s == NULL) {
+			BN_free(r);
+			BN_free(s);
+			return 0;
+		}
+		esig = ECDSA_SIG_new();
+		if (esig == NULL || !ECDSA_SIG_set0(esig, r, s)) {
+			BN_free(r);
+			BN_free(s);
+			ECDSA_SIG_free(esig);
+			return 0;
+		}
+		derlen = i2d_ECDSA_SIG(esig, &der);
+		ECDSA_SIG_free(esig);
+		if (derlen <= 0)
+			return 0;
+		if ((size_t)derlen > sigsize) {
+			OPENSSL_free(der);
+			ERR_raise(ERR_LIB_PROV, ERR_R_INTERNAL_ERROR);
+			return 0;
+		}
+		memcpy(sig, der, (size_t)derlen);
+		OPENSSL_free(der);
+		*siglen = (size_t)derlen;
+		return 1;
+	}
+}
+
+static int p11_ec_digest_sign_final(void *sigctx, unsigned char *sig,
+			size_t *siglen, size_t sigsize)
+{
+	p11sigctx *ctx = (p11sigctx *)sigctx;
+	unsigned char digest[64];
+	unsigned int dlen = 0;
+
+	if (ctx == NULL || ctx->mdctx == NULL)
+		return 0;
+	if (sig == NULL) {
+		*siglen = (size_t)((ctx->key->publen > 1 ?
+				(ctx->key->publen - 1) / 2 : 32) * 2 + 9);
+		return 1;
+	}
+	if (EVP_DigestFinal_ex(ctx->mdctx, digest, &dlen) <= 0)
+		return 0;
+	return ec_sign_digest(ctx, sig, siglen, sigsize, digest, dlen);
+}
+
+static int p11_ec_digest_sign(void *sigctx, unsigned char *sig,
+			size_t *siglen, size_t sigsize,
+			const unsigned char *tbs, size_t tbslen)
+{
+	p11sigctx *ctx = (p11sigctx *)sigctx;
+	EVP_MD_CTX *mdctx;
+	EVP_MD *md;
+	unsigned char digest[64];
+	unsigned int dlen = 0;
+	int ok;
+
+	if (ctx == NULL || ctx->key == NULL)
+		return 0;
+	if (sig == NULL) {
+		*siglen = (size_t)((ctx->key->publen > 1 ?
+				(ctx->key->publen - 1) / 2 : 32) * 2 + 9);
+		return 1;
+	}
+	md = EVP_MD_fetch(OSSL_LIB_CTX_get0_global_default(), ctx->mdname, NULL);
+	if (md == NULL)
+		return 0;
+	mdctx = EVP_MD_CTX_new();
+	ok = mdctx != NULL && EVP_DigestInit_ex(mdctx, md, NULL) > 0 &&
+		EVP_DigestUpdate(mdctx, tbs, tbslen) > 0 &&
+		EVP_DigestFinal_ex(mdctx, digest, &dlen) > 0;
+	EVP_MD_free(md);
+	EVP_MD_CTX_free(mdctx);
+	if (!ok)
+		return 0;
+	return ec_sign_digest(ctx, sig, siglen, sigsize, digest, dlen);
+}
+
+static int p11_ec_get_ctx_params(void *sigctx, OSSL_PARAM out[])
+{
+	p11sigctx *ctx = (p11sigctx *)sigctx;
+	OSSL_PARAM *p;
+	int ok = 1;
+
+	for (p = out; p != NULL && p->key != NULL; p++) {
+		if (OPENSSL_strcasecmp(p->key,
+				OSSL_SIGNATURE_PARAM_ALGORITHM_ID) == 0) {
+			/* ecdsa-with-<digest>: SEQUENCE { OID, V_ASN1_UNDEF } */
+			unsigned char alg[32];
+			unsigned char *q = alg;
+			ASN1_OBJECT *obj;
+			int olen;
+			size_t ll;
+			unsigned char scratch[4];
+
+			if (ctx == NULL)
+				return 0;
+			{
+				char sigtxt[64];
+				snprintf(sigtxt, sizeof sigtxt, "ecdsa-with-%s",
+						ctx->mdname);
+				obj = OBJ_nid2obj(OBJ_txt2nid(sigtxt));
+			}
+			if (obj == NULL)
+				return 0;
+			olen = i2d_ASN1_OBJECT(obj, &q);
+			(void)olen;
+			/* parameters: V_ASN1_UNDEF (0x80 00) */
+			q[0] = 0x80;
+			q[1] = 0x00;
+			q += 2;
+			if ((size_t)(q - alg) < 0x80) {
+				scratch[0] = (unsigned char)(q - alg); ll = 1;
+			} else {
+				scratch[0] = 0x81;
+				scratch[1] = (unsigned char)(q - alg); ll = 2;
+			}
+			memmove(alg + 1 + ll, alg, (size_t)(q - alg));
+			alg[0] = 0x30;
+			memcpy(alg + 1, scratch, ll);
+			ok &= OSSL_PARAM_set_octet_string(p, alg,
+					1 + ll + (size_t)(q - alg));
+		}
+	}
+	return ok;
+}
+
+static const OSSL_DISPATCH p11_sig_ec_functions[] = {
+	{ OSSL_FUNC_SIGNATURE_NEWCTX, (void (*)(void))p11_sig_newctx },
+	{ OSSL_FUNC_SIGNATURE_FREECTX, (void (*)(void))p11_sig_freectx },
+	{ OSSL_FUNC_SIGNATURE_DUPCTX, (void (*)(void))p11_sig_dupctx },
+	{ OSSL_FUNC_SIGNATURE_DIGEST_SIGN_INIT,
+		(void (*)(void))p11_ec_digest_sign_init },
+	{ OSSL_FUNC_SIGNATURE_DIGEST_SIGN,
+		(void (*)(void))p11_ec_digest_sign },
+	{ OSSL_FUNC_SIGNATURE_DIGEST_SIGN_UPDATE,
+		(void (*)(void))p11_ec_digest_sign_update },
+	{ OSSL_FUNC_SIGNATURE_DIGEST_SIGN_FINAL,
+		(void (*)(void))p11_ec_digest_sign_final },
+	{ OSSL_FUNC_SIGNATURE_GET_CTX_PARAMS,
+		(void (*)(void))p11_ec_get_ctx_params },
+	{ OSSL_FUNC_SIGNATURE_GETTABLE_CTX_PARAMS,
+		(void (*)(void))p11_sig_gettable_ctx_params },
+	{ 0, NULL }
+};
+
 static const OSSL_DISPATCH p11_sig_functions[] = {
 	{ OSSL_FUNC_SIGNATURE_NEWCTX, (void (*)(void))p11_sig_newctx },
 	{ OSSL_FUNC_SIGNATURE_FREECTX, (void (*)(void))p11_sig_freectx },
@@ -1149,6 +1378,10 @@ static const OSSL_ALGORITHM p11_signature_algorithm[] = {
 		"XCA PKCS#11 Ed25519 signature" },
 	{ "RSA", NULL, p11_sig_rsa_functions,
 		"XCA PKCS#11 RSA signature" },
+	{ "ECDSA", NULL, p11_sig_ec_functions,
+		"XCA PKCS#11 ECDSA signature" },
+	{ "EC", NULL, p11_sig_ec_functions,
+		"XCA PKCS#11 ECDSA signature" },
 	{ NULL, NULL, NULL, NULL }
 };
 

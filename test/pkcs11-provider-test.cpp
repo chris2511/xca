@@ -24,6 +24,7 @@
 #include <openssl/asn1.h>
 #include <openssl/objects.h>
 #include <openssl/bio.h>
+#include <openssl/ec.h>
 
 #include "pkcs11_provider.h"
 #include "opensc-pkcs11.h"
@@ -620,6 +621,160 @@ int main()
 		}
 		EVP_PKEY_free(rp);
 		BN_free(n); BN_free(e);
+	}
+
+	/* EC token signing: ECDSA via CKM_ECDSA. The provider key is
+	 * built from the CKA_EC_POINT of the public key object. */
+	{
+		CK_OBJECT_HANDLE epriv = find_private_key(fl, sess, "ec-test");
+		CK_OBJECT_CLASS pcls = CKO_PUBLIC_KEY;
+		CK_ATTRIBUTE tpub[] = {
+			{ CKA_CLASS, &pcls, sizeof pcls },
+			{ CKA_LABEL, (void *)"ec-test", strlen("ec-test") },
+		};
+		CK_OBJECT_HANDLE objs[4];
+		CK_ULONG nobj = 0;
+		if (fl->C_FindObjectsInit(sess, tpub, 2) != CKR_OK ||
+				fl->C_FindObjects(sess, objs, 4, &nobj) != CKR_OK ||
+				nobj != 1)
+			ckfail("find EC public key", CKR_GENERAL_ERROR);
+		fl->C_FindObjectsFinal(sess);
+		unsigned char point[128];
+		unsigned long plen = get_attr(fl, sess, objs[0], CKA_EC_POINT,
+				point, sizeof point);
+		/* CKA_EC_POINT is DER OCTET STRING: 04 <len> <raw point> */
+		if (plen < 3 || point[0] != 0x04)
+			ckfail("CKA_EC_POINT format", CKR_GENERAL_ERROR);
+		unsigned char *pub = point + 2;
+		size_t publen = plen - 2;
+		EVP_PKEY *ep = pkcs11_provider_ec_key("prime256v1", pub, publen,
+				fl, sess, epriv);
+		if (!ep) {
+			fprintf(stderr, "provider EC token key creation FAILED\n");
+			ERR_print_errors_fp(stderr);
+			return 1;
+		}
+		/* software verification key: group + uncompressed point */
+		EVP_PKEY *sp = NULL;
+		{
+			EC_KEY *ec = EC_KEY_new_by_curve_name(
+					NID_X9_62_prime256v1);
+			EC_POINT *pt = EC_KEY_get0_group(ec) ?
+					EC_POINT_new(EC_KEY_get0_group(ec)) : NULL;
+			if (!ec || !pt ||
+					EC_POINT_oct2point(EC_KEY_get0_group(ec), pt,
+							pub, publen, NULL) != 1 ||
+					EC_KEY_set_public_key(ec, pt) != 1) {
+				fprintf(stderr, "software EC verify key FAILED\n");
+				ERR_print_errors_fp(stderr);
+				return 1;
+			}
+			EC_POINT_free(pt);
+			sp = EVP_PKEY_new();
+			if (!sp || EVP_PKEY_assign(sp, EVP_PKEY_EC, ec) != 1) {
+				fprintf(stderr, "software EC verify key FAILED\n");
+				ERR_print_errors_fp(stderr);
+				return 1;
+			}
+		}
+		const char *digests[] = { "SHA256", "SHA384" };
+		for (int di = 0; di < 2; di++) {
+			EVP_MD_CTX *sctx = EVP_MD_CTX_new();
+			size_t slen = 0;
+			if (EVP_DigestSignInit_ex(sctx, NULL, digests[di], NULL,
+						NULL, ep, NULL) <= 0) {
+				fprintf(stderr, "EC DigestSignInit %s FAILED\n",
+						digests[di]);
+				ERR_print_errors_fp(stderr);
+				return 1;
+			}
+			if (EVP_DigestSign(sctx, NULL, &slen,
+						(const unsigned char *)"hello ec",
+						strlen("hello ec")) <= 0) {
+				fprintf(stderr, "EC size query FAILED\n");
+				ERR_print_errors_fp(stderr);
+				return 1;
+			}
+			unsigned char sig[256];
+			if (EVP_DigestSign(sctx, sig, &slen,
+						(const unsigned char *)"hello ec",
+						strlen("hello ec")) <= 0) {
+				fprintf(stderr, "EC DigestSign %s FAILED\n",
+						digests[di]);
+				ERR_print_errors_fp(stderr);
+				return 1;
+			}
+			EVP_MD_CTX_free(sctx);
+			EVP_MD_CTX *vctx = EVP_MD_CTX_new();
+			EVP_DigestVerifyInit_ex(vctx, NULL, digests[di], NULL,
+					NULL, sp, NULL);
+			int v = EVP_DigestVerify(vctx, sig, slen,
+					(const unsigned char *)"hello ec",
+					strlen("hello ec"));
+			EVP_MD_CTX_free(vctx);
+			if (v != 1) {
+				fprintf(stderr, "EC %s signature does not verify\n",
+						digests[di]);
+				return 1;
+			}
+			printf("EC token signing (%s, %zu bytes): OK\n",
+					digests[di], slen);
+		}
+		/* streaming in two chunks, empty message */
+		{
+			EVP_MD_CTX *uctx = EVP_MD_CTX_new();
+			unsigned char usig[256];
+			size_t ulen = 0;
+			int ok = EVP_DigestSignInit_ex(uctx, NULL, "SHA256", NULL,
+						NULL, ep, NULL) > 0 &&
+				EVP_DigestSignUpdate(uctx, "hello ", 6) > 0 &&
+				EVP_DigestSignUpdate(uctx, "ec", 2) > 0 &&
+				EVP_DigestSignFinal(uctx, NULL, &ulen) > 0 &&
+				EVP_DigestSignFinal(uctx, usig, &ulen) > 0;
+			EVP_MD_CTX_free(uctx);
+			if (!ok) {
+				fprintf(stderr, "EC streaming FAILED\n");
+				ERR_print_errors_fp(stderr);
+				return 1;
+			}
+			EVP_MD_CTX *vctx = EVP_MD_CTX_new();
+			EVP_DigestVerifyInit_ex(vctx, NULL, "SHA256", NULL,
+					NULL, sp, NULL);
+			int v = EVP_DigestVerify(vctx, usig, ulen,
+					(const unsigned char *)"hello ec", 8);
+			EVP_MD_CTX_free(vctx);
+			if (v != 1) {
+				fprintf(stderr, "EC streaming signature "
+						"does not verify\n");
+				return 1;
+			}
+			EVP_MD_CTX *ectx = EVP_MD_CTX_new();
+			unsigned char esig[256];
+			size_t elen = 0;
+			int eok = EVP_DigestSignInit_ex(ectx, NULL, "SHA256", NULL,
+						NULL, ep, NULL) > 0 &&
+				EVP_DigestSignFinal(ectx, NULL, &elen) > 0 &&
+				EVP_DigestSignFinal(ectx, esig, &elen) > 0;
+			EVP_MD_CTX_free(ectx);
+			if (!eok) {
+				fprintf(stderr, "EC empty streaming FAILED\n");
+				ERR_print_errors_fp(stderr);
+				return 1;
+			}
+			EVP_MD_CTX *evctx = EVP_MD_CTX_new();
+			EVP_DigestVerifyInit_ex(evctx, NULL, "SHA256", NULL,
+					NULL, sp, NULL);
+			int ev = EVP_DigestVerify(evctx, esig, elen,
+					(const unsigned char *)"", 0);
+			EVP_MD_CTX_free(evctx);
+			if (ev != 1) {
+				fprintf(stderr, "EC empty signature does not verify\n");
+				return 1;
+			}
+			printf("EC streaming + empty message: OK\n");
+		}
+		EVP_PKEY_free(ep);
+		EVP_PKEY_free(sp);
 	}
 
 	/* RSA / EC keymgmt only (no token signing yet): build a provider key
