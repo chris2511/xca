@@ -66,7 +66,7 @@
     <message>
         <location line="+49"/>
         <source>No verification errors found.</source>
-        <translation type="unfinished"></translation>
+        <translation>Ошибок проверки не найдено.</translation>
     </message>
     <message>
         <location line="+25"/>
@@ -227,17 +227,17 @@
     <message>
         <location line="+21"/>
         <source>Validation</source>
-        <translation type="unfinished"></translation>
+        <translation>Проверка</translation>
     </message>
     <message>
         <location line="+6"/>
         <source>Purposes</source>
-        <translation type="unfinished"></translation>
+        <translation>Назначения</translation>
     </message>
     <message>
         <location line="+12"/>
         <source>Strict RFC 5280 validation</source>
-        <translation type="unfinished"></translation>
+        <translation>Строгая проверка по RFC 5280</translation>
     </message>
     <message>
         <location line="+13"/>
@@ -391,7 +391,7 @@
     <message>
         <location filename="../widgets/CertTreeView.cpp" line="+34"/>
         <source>Hide unusable certificates</source>
-        <translation type="unfinished"></translation>
+        <translation>Скрыть непригодные сертификаты</translation>
     </message>
     <message>
         <location line="+7"/>
@@ -451,7 +451,7 @@
     <message>
         <location line="+4"/>
         <source>Import OpenVPN tls-auth key</source>
-        <translation type="unfinished"></translation>
+        <translation>Импорт ключа OpenVPN tls-auth</translation>
     </message>
     <message>
         <location line="+91"/>
@@ -491,17 +491,17 @@
     <message>
         <location line="+1"/>
         <source>vCalendar entry ( *.ics )</source>
-        <translation type="unfinished"></translation>
+        <translation>Запись vCalendar ( *.ics )</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>OpenVPN file ( *.ovpn )</source>
-        <translation type="unfinished"></translation>
+        <translation>Файл OpenVPN ( *.ovpn )</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>OpenVPN tls-auth key ( *.key )</source>
-        <translation type="unfinished"></translation>
+        <translation>Ключ OpenVPN tls-auth ( *.key )</translation>
     </message>
     <message>
         <source>Trust</source>
@@ -646,7 +646,7 @@
     <message>
         <location line="+1"/>
         <source>vCalendar entry ( *.ics )</source>
-        <translation type="unfinished"></translation>
+        <translation>Запись vCalendar ( *.ics )</translation>
     </message>
 </context>
 <context>
@@ -674,12 +674,12 @@
     <message>
         <location line="+31"/>
         <source>Each Item in a separate file</source>
-        <translation type="unfinished"></translation>
+        <translation>Каждый элемент — в отдельном файле</translation>
     </message>
     <message>
         <location line="+7"/>
         <source>Same encryption password for all items</source>
-        <translation type="unfinished"></translation>
+        <translation>Один пароль шифрования для всех элементов</translation>
     </message>
     <message>
         <location line="+7"/>
@@ -819,10 +819,10 @@
     <message numerus="yes">
         <location line="-10"/>
         <source>%n selected item(s)</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>%n выбранный элемент</numerusform>
+            <numerusform>%n выбранных элемента</numerusform>
+            <numerusform>%n выбранных элементов</numerusform>
         </translation>
     </message>
     <message>
@@ -843,32 +843,32 @@
     <message>
         <location line="+4"/>
         <source>The path: &apos;%1&apos; exist, but is not a file</source>
-        <translation type="unfinished"></translation>
+        <translation>Путь: '%1' существует, но это не файл</translation>
     </message>
     <message>
         <location line="+13"/>
         <source>The path: &apos;%1&apos; exist, but is not a directory</source>
-        <translation type="unfinished"></translation>
+        <translation>Путь: '%1' существует, но это не каталог</translation>
     </message>
     <message>
         <location line="+5"/>
         <source>The directory: &apos;%1&apos; does not exist. Should it be created?</source>
-        <translation type="unfinished"></translation>
+        <translation>Каталога '%1' не существует. Создать его?</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>Create</source>
-        <translation type="unfinished">Создать</translation>
+        <translation>Создать</translation>
     </message>
     <message>
         <location line="+6"/>
         <source>Failed to create directory &apos;%1&apos;</source>
-        <translation type="unfinished">Не удалось создать папку &apos;%1&apos;</translation>
+        <translation>Не удалось создать каталог '%1'</translation>
     </message>
     <message>
         <location line="+48"/>
         <source>Directory</source>
-        <translation type="unfinished">Папка</translation>
+        <translation>Папка</translation>
     </message>
 </context>
 <context>
@@ -1244,12 +1244,12 @@ This will delete the key &apos;%1&apos; and make it unexportable</source>
     <message>
         <location line="+3"/>
         <source>SSH Private Keys ( *.priv )</source>
-        <translation type="unfinished"></translation>
+        <translation>Закрытые ключи SSH ( *.priv )</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Microsoft PVK Keys ( *.pvk )</source>
-        <translation type="unfinished"></translation>
+        <translation>Ключи Microsoft PVK ( *.pvk )</translation>
     </message>
     <message>
         <source>Export public key [%1]</source>
@@ -1323,7 +1323,7 @@ This will delete the key &apos;%1&apos; and make it unexportable</source>
     <message>
         <location line="+4"/>
         <source>Korean</source>
-        <translation type="unfinished"></translation>
+        <translation>Корейский</translation>
     </message>
     <message>
         <location line="+6"/>
@@ -1884,6 +1884,30 @@ Please enter the DH parameter bits</source>
         <location line="+2"/>
         <source>Init PIN</source>
         <translation>Инициализировать PIN</translation>
+    </message>
+    <message>
+        <source>Color theme</source>
+        <translation>Цветовая тема</translation>
+    </message>
+    <message>
+        <source>System default</source>
+        <translation>Системная по умолчанию</translation>
+    </message>
+    <message>
+        <source>Light</source>
+        <translation>Светлая</translation>
+    </message>
+    <message>
+        <source>Dark</source>
+        <translation>Тёмная</translation>
+    </message>
+    <message>
+        <source>Change table font</source>
+        <translation>Изменить шрифт таблицы</translation>
+    </message>
+    <message>
+        <source>Reset table font</source>
+        <translation>Сбросить шрифт таблицы</translation>
     </message>
 </context>
 <context>
@@ -2492,7 +2516,7 @@ though you have declared them as mandatory in the options menu.</source>
     <message>
         <location line="+9"/>
         <source>The Name Constraints are invalid</source>
-        <translation type="unfinished"></translation>
+        <translation>Ограничения на имена недействительны</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -2586,7 +2610,7 @@ though you have declared them as mandatory in the options menu.</source>
     <message>
         <location line="+31"/>
         <source>A name constraint of the issuer &apos;%1&apos; is violated: %2</source>
-        <translation type="unfinished"></translation>
+        <translation>Нарушено ограничение на имена эмитента '%1': %2</translation>
     </message>
     <message>
         <location filename="../ui/NewX509.ui" line="-396"/>
@@ -3082,12 +3106,12 @@ Especially EC and DSA are only defined with SHA1 in the PKCS#11 specification.</
     <message>
         <location line="+8"/>
         <source>OpenVPN tls-auth key ( *.key );;</source>
-        <translation type="unfinished"></translation>
+        <translation>Ключ OpenVPN tls-auth ( *.key );;</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Import OpenVPN tls-auth key</source>
-        <translation type="unfinished"></translation>
+        <translation>Импорт ключа OpenVPN tls-auth</translation>
     </message>
     <message>
         <location line="+10"/>
@@ -3412,7 +3436,7 @@ In library %3
     <message>
         <location line="+1"/>
         <source>Name Constraints</source>
-        <translation type="unfinished"></translation>
+        <translation>Ограничения на имена</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -3542,7 +3566,7 @@ In library %3
     <message>
         <location line="+87"/>
         <source>Failed to write PEM data to &apos;%1&apos;</source>
-        <translation type="unfinished"></translation>
+        <translation>Не удалось записать данные PEM в '%1'</translation>
     </message>
     <message>
         <location filename="../lib/XcaWarningCore.h" line="+23"/>
@@ -3912,17 +3936,20 @@ In library %3
     <message>
         <location line="+57"/>
         <source>Export Password</source>
-        <translation type="unfinished"></translation>
+        <translation>Пароль экспорта</translation>
     </message>
     <message numerus="yes">
         <location line="+1"/>
         <source>Please enter the password to encrypt all %n exported private key(s) in:
 %1</source>
         <comment>Singular form for 0 or 1 item can be ignored. Will always be called with n &gt;= 2</comment>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>Введите пароль для шифрования всех %n экспортируемых закрытых ключей в:
+%1</numerusform>
+            <numerusform>Введите пароль для шифрования всех %n экспортируемых закрытых ключей в:
+%1</numerusform>
+            <numerusform>Введите пароль для шифрования всех %n экспортируемых закрытых ключей в:
+%1</numerusform>
         </translation>
     </message>
     <message>
@@ -3973,7 +4000,7 @@ In library %3
     <message>
         <location line="+62"/>
         <source>Clipboard format</source>
-        <translation type="unfinished">формат буфера обмена</translation>
+        <translation>Формат буфера обмена</translation>
     </message>
 </context>
 <context>
@@ -4902,10 +4929,10 @@ and thus was not stored</source>
     <message numerus="yes">
         <location line="-1"/>
         <source>Delete the %n revocation list(s): &apos;%1&apos;?</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>Удалить %n список отзывов: «%1»?</numerusform>
+            <numerusform>Удалить %n списка отзывов: «%1»?</numerusform>
+            <numerusform>Удалить %n списков отзывов: «%1»?</numerusform>
         </translation>
     </message>
     <message>
@@ -4980,13 +5007,15 @@ It is stored in the XCA database &apos;%5&apos;</source>
         <location line="+385"/>
         <source>Please enter the password to protect the PKCS#8 key &apos;%1&apos; in file:
 %2</source>
-        <translation type="unfinished"></translation>
+        <translation>Введите пароль для защиты ключа PKCS#8 '%1' в файле:
+%2</translation>
     </message>
     <message>
         <location line="+57"/>
         <source>Please enter the password to protect the private key &apos;%1&apos; in file:
 %2</source>
-        <translation type="unfinished"></translation>
+        <translation>Введите пароль для защиты закрытого ключа '%1' в файле:
+%2</translation>
     </message>
     <message>
         <source>Ignoring unsupported private key</source>
@@ -5041,12 +5070,12 @@ It is stored in the XCA database &apos;%5&apos;</source>
     <message>
         <location line="-38"/>
         <source>PEM selected</source>
-        <translation type="unfinished"></translation>
+        <translation>Выбранный PEM</translation>
     </message>
     <message>
         <location line="+0"/>
         <source>Concatenated list of all selected certificates in one PEM text file</source>
-        <translation type="unfinished"></translation>
+        <translation>Соединённый список всех выбранных сертификатов в одном текстовом файле PEM</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -5081,12 +5110,12 @@ It is stored in the XCA database &apos;%5&apos;</source>
     <message>
         <location line="+1"/>
         <source>All unusable</source>
-        <translation type="unfinished"></translation>
+        <translation>Все непригодные</translation>
     </message>
     <message>
         <location line="+0"/>
         <source>Concatenation of all expired or revoked certificates in one PEM file</source>
-        <translation type="unfinished"></translation>
+        <translation>Соединение всех просроченных или отозванных сертификатов в одном файле PEM</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -5111,12 +5140,12 @@ It is stored in the XCA database &apos;%5&apos;</source>
     <message>
         <location line="+1"/>
         <source>PKCS #7 unusable</source>
-        <translation type="unfinished"></translation>
+        <translation>Непригодный PKCS #7</translation>
     </message>
     <message>
         <location line="+0"/>
         <source>PKCS#7 encoded collection of all expired or revoked certificates</source>
-        <translation type="unfinished"></translation>
+        <translation>Коллекция всех просроченных или отозванных сертификатов в кодировке PKCS#7</translation>
     </message>
     <message>
         <location line="+1"/>
@@ -5199,22 +5228,22 @@ It is stored in the XCA database &apos;%5&apos;</source>
     <message>
         <location line="+1"/>
         <source>JSON Web Kit</source>
-        <translation type="unfinished"></translation>
+        <translation>JSON Web Key</translation>
     </message>
     <message>
         <location line="+0"/>
         <source>The public key of the certificate in JSON Web Kit format with X.509 Certificate Thumbprint (x5t)</source>
-        <translation type="unfinished"></translation>
+        <translation>Открытый ключ сертификата в формате JSON Web Key с отпечатком сертификата X.509 (x5t)</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>JSON Web Kit chain</source>
-        <translation type="unfinished"></translation>
+        <translation>Цепочка JSON Web Key</translation>
     </message>
     <message>
         <location line="+0"/>
         <source>The public key of the certificate in JSON Web Kit format with X.509 Certificate Thumbprint (x5t) and certificate chain (x5c)</source>
-        <translation type="unfinished"></translation>
+        <translation>Открытый ключ сертификата в формате JSON Web Key с отпечатком сертификата X.509 (x5t) и цепочкой сертификатов (x5c)</translation>
     </message>
     <message>
         <location line="+2"/>
@@ -5295,12 +5324,12 @@ It is stored in the XCA database &apos;%5&apos;</source>
     <message>
         <location line="+14"/>
         <source>XCA template in PEM-like format. Templates include the internal name and comment</source>
-        <translation type="unfinished"></translation>
+        <translation>Шаблон XCA в формате, похожем на PEM. Шаблоны включают внутреннее имя и комментарий</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>All selected XCA templates in PEM-like format. Templates include the internal name and comment</source>
-        <translation type="unfinished"></translation>
+        <translation>Все выбранные шаблоны XCA в формате, похожем на PEM. Шаблоны включают внутреннее имя и комментарий</translation>
     </message>
     <message>
         <source>PVK encrypted</source>
@@ -5333,22 +5362,22 @@ It is stored in the XCA database &apos;%5&apos;</source>
     <message>
         <location line="+1"/>
         <source>JSON Web Key private</source>
-        <translation type="unfinished"></translation>
+        <translation>Закрытый ключ JSON Web Key</translation>
     </message>
     <message>
         <location line="+0"/>
         <source>Unencrypted private key in JSON Web Key format</source>
-        <translation type="unfinished"></translation>
+        <translation>Нешифрованный закрытый ключ в формате JSON Web Key</translation>
     </message>
     <message>
         <location line="+1"/>
         <source>JSON Web Key public</source>
-        <translation type="unfinished"></translation>
+        <translation>Открытый ключ JSON Web Key</translation>
     </message>
     <message>
         <location line="+0"/>
         <source>Public key in JSON Web Key format</source>
-        <translation type="unfinished"></translation>
+        <translation>Открытый ключ в формате JSON Web Key</translation>
     </message>
     <message>
         <location line="+3"/>
@@ -5411,39 +5440,39 @@ It is stored in the XCA database &apos;%5&apos;</source>
         <location line="-644"/>
         <source>Successfully imported the %1 public key &apos;%2&apos;</source>
         <comment>%1 will be replaced by &apos;RSA&apos;, &apos;DSA&apos;, &apos;EC&apos;. %2 is the internal name of the key</comment>
-        <translation type="unfinished">Открытый ключ %1 &apos;%2&apos; импортирован успешно</translation>
+        <translation>Открытый ключ %1 &apos;%2&apos; импортирован успешно</translation>
     </message>
     <message numerus="yes">
         <location line="+2"/>
         <source>Delete the %n %1 public key(s) &apos;%2&apos;?</source>
         <comment>%1 will be replaced by &apos;RSA&apos;, &apos;DSA&apos;, &apos;EC&apos;. %2 is/are the internal name(s) of the key(s)</comment>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>Удалить %n открытый ключ %1 «%2»?</numerusform>
+            <numerusform>Удалить %n открытых ключа %1 «%2»?</numerusform>
+            <numerusform>Удалить %n открытых ключей %1 «%2»?</numerusform>
         </translation>
     </message>
     <message>
         <location line="+6"/>
         <source>Successfully imported the %1 private key &apos;%2&apos;</source>
         <comment>%1 will be replaced by &apos;RSA&apos;, &apos;DSA&apos;, &apos;EC&apos;. %2 is the internal name of the key</comment>
-        <translation type="unfinished">Закрытый ключ %1 &apos;%2&apos; импортирован успешно</translation>
+        <translation>Закрытый ключ %1 &apos;%2&apos; импортирован успешно</translation>
     </message>
     <message numerus="yes">
         <location line="+2"/>
         <source>Delete the %n %1 private key(s) &apos;%2&apos;?</source>
         <comment>%1 will be replaced by &apos;RSA&apos;, &apos;DSA&apos;, &apos;EC&apos;. %2 is/are the internal name(s) of the key(s)</comment>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>Удалить %n закрытый ключ %1 «%2»?</numerusform>
+            <numerusform>Удалить %n закрытых ключа %1 «%2»?</numerusform>
+            <numerusform>Удалить %n закрытых ключей %1 «%2»?</numerusform>
         </translation>
     </message>
     <message>
         <location line="+2"/>
         <source>Successfully created the %1 private key &apos;%2&apos;</source>
         <comment>%1 will be replaced by &apos;RSA&apos;, &apos;DSA&apos;, &apos;EC&apos;. %2 is the internal name of the key</comment>
-        <translation type="unfinished">Закрытый ключ %1 &apos;%2&apos; создан успешно</translation>
+        <translation>Закрытый ключ %1 &apos;%2&apos; создан успешно</translation>
     </message>
     <message>
         <location line="+230"/>
@@ -5532,7 +5561,8 @@ It is stored in the XCA database &apos;%5&apos;</source>
         <location line="+58"/>
         <source>Please enter the password to encrypt the key of certificate &apos;%1&apos; in the PKCS#12 file:
 %2</source>
-        <translation type="unfinished"></translation>
+        <translation>Введите пароль для шифрования ключа сертификата '%1' в файле PKCS#12:
+%2</translation>
     </message>
 </context>
 <context>
@@ -5562,10 +5592,10 @@ It is stored in the XCA database &apos;%5&apos;</source>
     <message numerus="yes">
         <location line="-501"/>
         <source>Delete the %n token key(s): &apos;%1&apos;?</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>Удалить %n ключ на токене: «%1»?</numerusform>
+            <numerusform>Удалить %n ключа на токене: «%1»?</numerusform>
+            <numerusform>Удалить %n ключей на токене: «%1»?</numerusform>
         </translation>
     </message>
     <message>
@@ -5686,10 +5716,10 @@ It is stored in the XCA database &apos;%5&apos;</source>
     <message numerus="yes">
         <location line="-311"/>
         <source>Delete the %n XCA template(s): &apos;%1&apos;?</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>Удалить %n шаблон XCA: «%1»?</numerusform>
+            <numerusform>Удалить %n шаблона XCA: «%1»?</numerusform>
+            <numerusform>Удалить %n шаблонов XCA: «%1»?</numerusform>
         </translation>
     </message>
     <message>
@@ -5726,27 +5756,27 @@ It is stored in the XCA database &apos;%5&apos;</source>
     <message>
         <location line="+265"/>
         <source>Invalid OpenVPN tls-auth key</source>
-        <translation type="unfinished"></translation>
+        <translation>Недействительный ключ OpenVPN tls-auth</translation>
     </message>
     <message>
         <location line="+30"/>
         <source>Failed to import tls-auth key</source>
-        <translation type="unfinished"></translation>
+        <translation>Не удалось импортировать ключ tls-auth</translation>
     </message>
     <message>
         <location line="+3"/>
         <source>Same tls-auth key already stored for this CA</source>
-        <translation type="unfinished"></translation>
+        <translation>Такой же ключ tls-auth уже сохранён для этого ЦС</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>New tls-auth key successfully imported</source>
-        <translation type="unfinished"></translation>
+        <translation>Новый ключ tls-auth успешно импортирован</translation>
     </message>
     <message>
         <location line="+2"/>
         <source>Existing tls-auth key successfully replaced</source>
-        <translation type="unfinished"></translation>
+        <translation>Существующий ключ tls-auth успешно заменён</translation>
     </message>
     <message>
         <location line="+167"/>
@@ -5795,10 +5825,10 @@ It is stored in the XCA database &apos;%4&apos;</source>
     <message numerus="yes">
         <location line="-594"/>
         <source>Delete the %n certificate(s): &apos;%1&apos;?</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>Удалить %n сертификат: «%1»?</numerusform>
+            <numerusform>Удалить %n сертификата: «%1»?</numerusform>
+            <numerusform>Удалить %n сертификатов: «%1»?</numerusform>
         </translation>
     </message>
     <message>
@@ -5842,21 +5872,21 @@ It is stored in the XCA database &apos;%4&apos;</source>
     <message>
         <location line="+39"/>
         <source>Successfully imported the PKCS#10 certificate request &apos;%1&apos;</source>
-        <translation type="unfinished"></translation>
+        <translation>Запрос сертификата PKCS#10 '%1' успешно импортирован</translation>
     </message>
     <message numerus="yes">
         <location line="+1"/>
         <source>Delete the %n PKCS#10 certificate request(s): &apos;%1&apos;?</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>Удалить %n запрос сертификата PKCS#10: «%1»?</numerusform>
+            <numerusform>Удалить %n запроса сертификата PKCS#10: «%1»?</numerusform>
+            <numerusform>Удалить %n запросов сертификата PKCS#10: «%1»?</numerusform>
         </translation>
     </message>
     <message>
         <location line="+1"/>
         <source>Successfully created the PKCS#10 certificate request &apos;%1&apos;</source>
-        <translation type="unfinished"></translation>
+        <translation>Запрос сертификата PKCS#10 '%1' успешно создан</translation>
     </message>
     <message>
         <location line="+31"/>
