@@ -689,18 +689,23 @@ EVP_PKEY *pki_key::load_ssh2_key(const QByteArray &b)
 		params[OSSL_PKEY_PARAM_PUB_KEY] = ssh_key_data2bn(&ba);
 
 #ifndef OPENSSL_NO_EC
-	} else if (sl[0].startsWith("ecdsa-sha2-nistp256")) {
+	} else if (sl[0].startsWith("ecdsa-sha2-nistp256") ||
+			sl[0].startsWith("ecdsa-sha2-nistp384")) {
 		keytype = EVP_PKEY_EC;
+		int curve_nid = sl[0].endsWith("nistp384") ?
+				NID_secp384r1 : NID_X9_62_prime256v1;
+		QString curve_name = curve_nid == NID_secp384r1 ?
+				"nistp384" : "nistp256";
 
 		/* Skip "ecdsa-sha2..." */
-		ssh_key_check_chunk(&ba, "ecdsa-sha2-nistp256");
-		ssh_key_check_chunk(&ba, "nistp256");
+		ssh_key_check_chunk(&ba, sl[0].toLatin1());
+		ssh_key_check_chunk(&ba, curve_name.toLatin1());
 
 		point = ssh_key_next_chunk(&ba);
 		OSSL_PARAM_BLD_push_octet_string(bld.get(), OSSL_PKEY_PARAM_PUB_KEY,
 					point.constData(), point.size());
 		OSSL_PARAM_BLD_push_utf8_string(bld.get(), OSSL_PKEY_PARAM_GROUP_NAME,
-					OBJ_nid2sn(NID_X9_62_prime256v1), 0);
+					OBJ_nid2sn(curve_nid), 0);
 
 #ifdef EVP_PKEY_ED25519
 	} else if (sl[0].startsWith("ssh-ed25519")) {
@@ -811,15 +816,25 @@ QByteArray pki_key::SSH2publicQByteArray(bool raw) const
 		ssh_key_bn2dataParam(key, OSSL_PKEY_PARAM_PUB_KEY, &data);
 		break;
 #ifndef OPENSSL_NO_EC
-	case EVP_PKEY_EC:
-		if (ecParamNid() != NID_X9_62_prime256v1)
+	case EVP_PKEY_EC: {
+		const char *curve_name;
+		switch (ecParamNid()) {
+		case NID_X9_62_prime256v1:
+			txt = "ecdsa-sha2-nistp256";
+			curve_name = "nistp256";
+			break;
+		case NID_secp384r1:
+			txt = "ecdsa-sha2-nistp384";
+			curve_name = "nistp384";
+			break;
+		default:
 			return QByteArray();
-
-		txt = "ecdsa-sha2-nistp256";
+		}
 		ssh_key_QBA2data(txt, &data);
-		ssh_key_QBA2data("nistp256", &data);
+		ssh_key_QBA2data(curve_name, &data);
 		ssh_key_QBA2data(QByteArrayParam(OSSL_PKEY_PARAM_PUB_KEY), &data);
 		break;
+	}
 #ifdef EVP_PKEY_ED25519
 	case EVP_PKEY_ED25519:
 		txt = "ssh-ed25519";
