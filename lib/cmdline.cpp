@@ -247,6 +247,17 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 					.arg(cmd_opts["crlgen"]));
 		} else {
 			crljob task(issuer);
+			task.usePss = cmd_opts.has("pss");
+			if (!cmd_opts["pss-saltlen"].isEmpty()) {
+				bool ok;
+				task.pssSaltLen = cmd_opts["pss-saltlen"].toInt(&ok);
+				if (!ok || task.pssSaltLen < 0) {
+					Database.close();
+					throw errorEx(QObject::tr(
+						"Invalid value for 'pss-saltlen': '%1'")
+							.arg(cmd_opts["pss-saltlen"]));
+				}
+			}
 			pki_crl *crl = crls->newCrl(task, cmd_opts["name"]);
 			if (crl)
 				cmdline_items->append_item(crl);
@@ -349,6 +360,17 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 				task.notAfterDays = d;
 			}
 			task.copyReqExt = cmd_opts.has("copy-req-ext");
+			task.usePss = cmd_opts.has("pss");
+			if (!cmd_opts["pss-saltlen"].isEmpty()) {
+				bool ok;
+				task.pssSaltLen = cmd_opts["pss-saltlen"].toInt(&ok);
+				if (!ok || task.pssSaltLen < 0) {
+					Database.close();
+					throw errorEx(QObject::tr(
+						"Invalid value for 'pss-saltlen': '%1'")
+							.arg(cmd_opts["pss-saltlen"]));
+				}
+			}
 			pki_x509 *cert = certs->newCert(task, cmd_opts["name"]);
 			if (cert)
 				cmdline_items->append_item(cert);

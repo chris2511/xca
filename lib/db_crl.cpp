@@ -162,7 +162,8 @@ pki_crl *db_crl::newCrl(const crljob &task, QString name)
 		crl->setIssuer(cert);
 		crl->setLastUpdate(task.lastUpdate);
 		crl->setNextUpdate(task.nextUpdate);
-		crl->sign(cert->getRefKey(), task.hashAlgo);
+		crl->sign(cert->getRefKey(), task.hashAlgo, task.usePss,
+				task.pssSaltLen);
 
 		Transaction;
 		if (!TransBegin())

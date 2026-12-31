@@ -39,6 +39,8 @@ class signjob
 	pki_x509req *req{};
 	pki_x509 *signer{};
 	digest hashAlgo{};
+	bool usePss{};
+	int pssSaltLen{ -1 };
 	a1time notBefore{};
 	int notAfterDays{};
 	bool copyReqExt{};
@@ -114,7 +116,8 @@ class pki_x509 : public pki_x509super
 		extList getV3ext() const;
 		bool checkDate();
 		bool addV3ext(const x509v3ext &e, bool skip_existing = false);
-		void sign(pki_key *signkey, const digest &digest);
+		void sign(pki_key *signkey, const digest &digest,
+				bool usePss = false, int pssSaltLen = -1);
 		pki_x509 *findIssuer();
 		X509 *getCert() const
 		{

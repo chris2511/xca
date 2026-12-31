@@ -87,7 +87,8 @@ void db_x509req::newItem(pki_temp *temp, pki_x509req *orig)
 
 		dlg->getReqAttributes(req);
 		req->createReq(key, xn, dlg->hashAlgo->current(),
-				dlg->getAllExt());
+				dlg->getAllExt(), dlg->pssBox->isChecked(),
+				dlg->pssSaltLen->value());
 		 // set the comment field
 		req->setComment(dlg->comment->toPlainText());
 

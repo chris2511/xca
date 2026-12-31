@@ -97,7 +97,8 @@ QSqlError pki_x509req::deleteSqlData()
 }
 
 void pki_x509req::createReq(pki_key *key, const x509name &dn,
-				const digest &digest, extList el)
+				const digest &digest, extList el,
+				bool usePss, int pssSaltLen)
 {
 	QList<int> bad_nids; bad_nids << NID_authority_key_identifier <<
 		NID_issuer_alt_name << NID_undef;
@@ -137,7 +138,14 @@ void pki_x509req::createReq(pki_key *key, const x509name &dn,
 	pki_openssl_error();
 
 	privkey = key->decryptKey();
-	X509_REQ_sign(request, privkey, key->signingDigest(digest.MD()));
+	if (usePss && EVP_PKEY_id(privkey) == EVP_PKEY_RSA) {
+		EVP_MD_CTX *mdctx = pki_key::pssSignCtx(privkey, digest.MD(),
+				pssSaltLen);
+		X509_REQ_sign_ctx(request, mdctx);
+		EVP_MD_CTX_free(mdctx);
+	} else {
+		X509_REQ_sign(request, privkey, key->signingDigest(digest.MD()));
+	}
 	pki_openssl_error();
 	EVP_PKEY_free(privkey);
 }

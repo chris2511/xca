@@ -509,7 +509,8 @@ pki_x509 *db_x509::newCert(NewX509 *dlg)
 	}
 
 	// and finally sign the request
-	cert->sign(signkey, dlg->hashAlgo->current());
+	cert->sign(signkey, dlg->hashAlgo->current(),
+			dlg->pssBox->isChecked(), dlg->pssSaltLen->value());
 
 	// set the comment field
 	cert->setComment(dlg->comment->toPlainText());
@@ -589,7 +590,7 @@ pki_x509 *db_x509::newCert(const signjob &task, const QString &name)
 	e.create(NID_authority_key_identifier,
 			"keyid:always,issuer", &ext_ctx);
 
-	cert->sign(signkey, task.hashAlgo);
+	cert->sign(signkey, task.hashAlgo, task.usePss, task.pssSaltLen);
 	cert->pkiSource = generated;
 
 	cert = dynamic_cast<pki_x509 *>(insert(cert));

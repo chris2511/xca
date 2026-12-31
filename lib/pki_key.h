@@ -348,6 +348,11 @@ class pki_key: public pki_base
 		bool supportsSigning() const;
 		bool requiresNullDigest() const;
 		const EVP_MD *signingDigest(const EVP_MD *md) const;
+		/* Build an EVP_MD_CTX configured for RSA-PSS signing.
+		 * saltlen < 0 means digest length. Throws errorEx on a
+		 * non-RSA key or a salt length that does not fit. */
+		static EVP_MD_CTX *pssSignCtx(EVP_PKEY *key, const EVP_MD *md,
+				int saltlen);
 		QByteArray rawPubKey() const;
 		virtual EVP_PKEY *decryptKey() const = 0;
 		virtual bool isToken();

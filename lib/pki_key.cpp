@@ -232,6 +232,35 @@ const EVP_MD *pki_key::signingDigest(const EVP_MD *md) const
 	return requiresNullDigest() ? NULL : md;
 }
 
+EVP_MD_CTX *pki_key::pssSignCtx(EVP_PKEY *key, const EVP_MD *md, int saltlen)
+{
+	EVP_PKEY_CTX *pctx = NULL;
+	EVP_MD_CTX *mdctx;
+
+	if (EVP_PKEY_id(key) != EVP_PKEY_RSA || md == NULL)
+		throw errorEx(QObject::tr(
+			"RSA-PSS is only supported for RSA keys"));
+	if (saltlen >= 0 &&
+			saltlen > (EVP_PKEY_get_bits(key) + 7) / 8 -
+				EVP_MD_get_size(md) - 2)
+		throw errorEx(QObject::tr(
+			"RSA-PSS salt length %1 does not fit the key and digest")
+				.arg(saltlen));
+	mdctx = EVP_MD_CTX_new();
+	if (mdctx == NULL ||
+			EVP_DigestSignInit_ex(mdctx, &pctx, EVP_MD_get0_name(md),
+					NULL, NULL, key, NULL) <= 0 ||
+			EVP_PKEY_CTX_set_rsa_padding(pctx,
+					RSA_PKCS1_PSS_PADDING) <= 0 ||
+			EVP_PKEY_CTX_set_rsa_pss_saltlen(pctx, saltlen) <= 0 ||
+			EVP_PKEY_CTX_set_rsa_mgf1_md(pctx, md) <= 0) {
+		EVP_MD_CTX_free(mdctx);
+		openssl_error();
+		throw errorEx(QObject::tr("Failed to set up RSA-PSS signing"));
+	}
+	return mdctx;
+}
+
 QString pki_key::getTypeString() const
 {
 	return getKeyTypeString();
