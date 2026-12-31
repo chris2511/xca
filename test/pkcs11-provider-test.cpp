@@ -549,6 +549,31 @@ int main()
 			printf("RSA token signing (%s, %zu bytes): OK\n",
 					digests[di], slen);
 		}
+		/* streaming in two chunks must equal the one-shot form */
+		{
+			EVP_MD_CTX *uctx = EVP_MD_CTX_new();
+			unsigned char usig[512];
+			size_t ulen = 0;
+			int ok = EVP_DigestSignInit_ex(uctx, NULL, "SHA256", NULL,
+						NULL, rp, NULL) > 0 &&
+				EVP_DigestSignUpdate(uctx, "hello ", 6) > 0 &&
+				EVP_DigestSignUpdate(uctx, "rsa", 3) > 0 &&
+				EVP_DigestSignFinal(uctx, NULL, &ulen) > 0 &&
+				EVP_DigestSignFinal(uctx, usig, &ulen) > 0;
+			EVP_MD_CTX_free(uctx);
+			if (!ok) {
+				fprintf(stderr, "RSA streaming FAILED\n");
+				ERR_print_errors_fp(stderr);
+				return 1;
+			}
+			if (!rsa_verify_raw(n, e, usig, ulen, "SHA256",
+						(const unsigned char *)"hello rsa", 9)) {
+				fprintf(stderr, "RSA streaming signature "
+						"does not verify\n");
+				return 1;
+			}
+			printf("RSA streaming (two chunks): OK\n");
+		}
 		/* PSS: SHA256, salt length 32, MGF1-SHA256 */
 		{
 			int saltlen32 = 32;
