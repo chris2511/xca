@@ -18,7 +18,7 @@
 #include "builtin_curves.h"
 
 #define PEM_STRING_OPENSSH_KEY "OPENSSH PRIVATE KEY"
-#define DEFAULT_KEY_LENGTH 2048
+#define DEFAULT_KEY_LENGTH 4096
 #define ED25519_KEYLEN 32
 
 #define VIEW_public_keys_type 6
@@ -240,7 +240,11 @@ class keyjob
 	keyjob() {
 		size = DEFAULT_KEY_LENGTH;
 		ktype = keytype::byName("RSA");
+#ifndef OPENSSL_NO_EC
+		ec_nid = NID_secp384r1;
+#else
 		ec_nid = NID_undef;
+#endif
 		slot = slotid();
 	}
 	keyjob(const QString &desc)
