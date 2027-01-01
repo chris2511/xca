@@ -25,10 +25,12 @@ class pkcs11_lib : public QLibrary
 	QString file, load_error{};
 	bool enabled{};
 
+  protected:
+	pkcs11_lib() = default;
+
   public:
 	static QString name2File(const QString &name, bool *enabled = nullptr);
 	pkcs11_lib(const QString &file);
-	pkcs11_lib() = delete;
 	~pkcs11_lib();
 
 	QList<CK_SLOT_ID> getSlotList();
@@ -37,13 +39,13 @@ class pkcs11_lib : public QLibrary
 	{
 		return file;
 	}
-	CK_FUNCTION_LIST *ptr() const
+	virtual CK_FUNCTION_LIST *ptr() const
 	{
 		return p11;
 	}
 	bool isLoaded() const
 	{
-		return p11 != NULL;
+		return ptr() != NULL;
 	}
 	enum Qt::CheckState checked() const
 	{
