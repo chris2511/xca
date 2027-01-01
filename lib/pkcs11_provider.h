@@ -2,8 +2,8 @@
  *
  * Copyright (C) 2026 bardimnik
  *
- * OpenSSL provider for Ed25519 signatures on PKCS#11 tokens.
- * Available on OpenSSL >= 3.0 only (XCA_HAS_PROVIDERS).
+ * OpenSSL provider for Ed25519, RSA and EC signatures on PKCS#11
+ * tokens. Available on OpenSSL >= 3.0 only (XCA_HAS_PROVIDERS).
  */
 #ifndef __PKCS11_PROVIDER_H
 #define __PKCS11_PROVIDER_H

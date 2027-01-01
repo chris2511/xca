@@ -29,7 +29,6 @@ class digest
 	void adjust(QList<int> nids);
 
 	bool isInsecure() const;
-	int nid() const { return md_nid; }
 	const EVP_MD *MD() const;
 	QString name() const;
 

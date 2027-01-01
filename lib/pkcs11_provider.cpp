@@ -2,8 +2,8 @@
  *
  * Copyright (C) 2026 bardimnik
  *
- * An OpenSSL provider that routes Ed25519 signature operations to a
- * PKCS#11 token (C_Sign with CKM_EDDSA).
+ * An OpenSSL provider that routes Ed25519, RSA and EC signature
+ * operations to a PKCS#11 token (C_Sign).
  *
  * The provider is registered in-process with OSSL_PROVIDER_add_builtin()
  * and carries no global state: every provider key embeds the PKCS#11
