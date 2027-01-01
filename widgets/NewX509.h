@@ -140,6 +140,7 @@ class NewX509: public XcaDetail, public Ui::NewX509
 		void on_editCrlDist_clicked();
 		void on_editAuthInfAcc_clicked();
 		void on_foreignSignRB_toggled(bool checked);
+		void on_pssBox_toggled(bool checked);
 		void on_genKeyBut_clicked();
 		void on_showReqBut_clicked();
 		void on_certList_currentIndexChanged(int index);

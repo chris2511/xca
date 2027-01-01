@@ -237,7 +237,8 @@ bool pki_crl::visible() const
 	return extensions().search(limitPattern);
 }
 
-void pki_crl::sign(pki_key *key, const digest &digest)
+void pki_crl::sign(pki_key *key, const digest &digest,
+		bool usePss, int pssSaltLen)
 {
 	EVP_PKEY *pkey;
 	if (!key || key->isPubKey())
@@ -249,7 +250,14 @@ void pki_crl::sign(pki_key *key, const digest &digest)
 	}
 	X509_CRL_sort(crl);
 	pkey = key->decryptKey();
-	X509_CRL_sign(crl, pkey, key->signingDigest(digest.MD()));
+	if (usePss && EVP_PKEY_id(pkey) == EVP_PKEY_RSA) {
+		EVP_MD_CTX *mdctx = pki_key::pssSignCtx(pkey, digest.MD(),
+				pssSaltLen);
+		X509_CRL_sign_ctx(crl, mdctx);
+		EVP_MD_CTX_free(mdctx);
+	} else {
+		X509_CRL_sign(crl, pkey, key->signingDigest(digest.MD()));
+	}
 	EVP_PKEY_free(pkey);
 	pki_openssl_error();
 }

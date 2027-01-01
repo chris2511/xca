@@ -31,6 +31,8 @@ class crljob
 	a1int crlNumber{};
 	int crlDays{};
     digest hashAlgo{};
+	bool usePss{};
+	int pssSaltLen{ -1 };
 	a1time lastUpdate{};
 	a1time nextUpdate{};
 
@@ -74,7 +76,8 @@ class pki_crl: public pki_x509name
 		void addRev(const x509rev &rev, bool withReason=true);
 		void addExt(int nid, QString value);
 		void addV3ext(const x509v3ext &e);
-		void sign(pki_key *key, const digest &digest);
+		void sign(pki_key *key, const digest &digest,
+				bool usePss = false, int pssSaltLen = -1);
 		void writeCrl(XFile &file, bool pem = true) const;
 		pki_x509 *getIssuer() const;
 		QString getIssuerName() const;

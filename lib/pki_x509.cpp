@@ -665,7 +665,8 @@ bool pki_x509::hasExtension(int nid) const
 	return getV3ext().idxByNid(nid) != -1;
 }
 
-void pki_x509::sign(pki_key *signkey, const digest &digest)
+void pki_x509::sign(pki_key *signkey, const digest &digest,
+		bool usePss, int pssSaltLen)
 {
 	EVP_PKEY *tkey;
 	if (!signkey) {
@@ -676,7 +677,14 @@ void pki_x509::sign(pki_key *signkey, const digest &digest)
 			"and cannot be used for signing.").arg(signkey->getIntName()));
 	tkey = signkey->decryptKey();
 	pki_openssl_error();
-	X509_sign(cert, tkey, signkey->signingDigest(digest.MD()));
+	if (usePss && EVP_PKEY_id(tkey) == EVP_PKEY_RSA) {
+		EVP_MD_CTX *mdctx = pki_key::pssSignCtx(tkey, digest.MD(),
+				pssSaltLen);
+		X509_sign_ctx(cert, mdctx);
+		EVP_MD_CTX_free(mdctx);
+	} else {
+		X509_sign(cert, tkey, signkey->signingDigest(digest.MD()));
+	}
 	pki_openssl_error();
 	EVP_PKEY_free(tkey);
 	pki_openssl_error();

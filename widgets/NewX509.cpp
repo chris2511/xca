@@ -640,6 +640,11 @@ void NewX509::on_reqList_currentIndexChanged(int)
 	switchHashAlgo();
 }
 
+void NewX509::on_pssBox_toggled(bool checked)
+{
+	pssSaltLen->setEnabled(checked);
+}
+
 void NewX509::switchHashAlgo()
 {
 	pki_key *key;
@@ -658,6 +663,11 @@ void NewX509::switchHashAlgo()
 		hashAlgo->setupHashes(key->possibleHashNids());
 	else
 		hashAlgo->setupAllHashes();
+	bool isRsa = key && EVP_PKEY_type(key->getKeyType()) == EVP_PKEY_RSA;
+	pssBox->setVisible(isRsa);
+	pssBox->setEnabled(isRsa);
+	pssSaltLen->setVisible(isRsa);
+	pssSaltLen->setEnabled(isRsa && pssBox->isChecked());
 }
 
 void NewX509::on_showReqBut_clicked()

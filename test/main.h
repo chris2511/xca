@@ -45,6 +45,7 @@ class test_main: public QObject
 	void compareKeys();
 	void tokenOperation_data();
 	void tokenOperation();
+	void sshP384();
 
   public:
 	template <class T> static T *findWindow(const QString &name)

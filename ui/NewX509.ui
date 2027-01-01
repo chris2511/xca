@@ -237,6 +237,29 @@
          <item>
           <widget class="hashBox" name="hashAlgo"/>
          </item>
+         <item>
+          <widget class="QCheckBox" name="pssBox">
+           <property name="text">
+            <string>Use RSA-PSS</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QSpinBox" name="pssSaltLen">
+           <property name="minimum">
+            <number>-1</number>
+           </property>
+           <property name="maximum">
+            <number>512</number>
+           </property>
+           <property name="value">
+            <number>-1</number>
+           </property>
+           <property name="toolTip">
+            <string>Salt length in bytes; -1 uses the digest length</string>
+           </property>
+          </widget>
+         </item>
         </layout>
        </item>
        <item>

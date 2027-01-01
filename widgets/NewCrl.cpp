@@ -33,6 +33,13 @@ NewCrl::NewCrl(const crljob &j, QWidget *w)
 
 	hashAlgo->setupHashes(key->possibleHashNids());
 	hashAlgo->setCurrent(task.hashAlgo);
+	bool isRsa = EVP_PKEY_type(key->getKeyType()) == EVP_PKEY_RSA;
+	pssBox->setVisible(isRsa);
+	pssBox->setEnabled(isRsa);
+	pssBox->setChecked(task.usePss);
+	pssSaltLen->setVisible(isRsa);
+	pssSaltLen->setEnabled(isRsa && task.usePss);
+	pssSaltLen->setValue(task.pssSaltLen);
 
 	crlNumber->setText(task.crlNumber.toDec());
 	if (issuer->hasExtension(NID_subject_alt_name)) {
@@ -55,6 +62,8 @@ crljob NewCrl::getCrlJob() const
 	t.lastUpdate = lastUpdate->getDate();
 	t.nextUpdate = nextUpdate->getDate();
     t.hashAlgo = hashAlgo->current();
+    t.usePss = pssBox->isChecked();
+    t.pssSaltLen = pssSaltLen->value();
     t.crlNumber = crlNumber->text().toLong();
 	return t;
 }

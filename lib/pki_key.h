@@ -18,7 +18,7 @@
 #include "builtin_curves.h"
 
 #define PEM_STRING_OPENSSH_KEY "OPENSSH PRIVATE KEY"
-#define DEFAULT_KEY_LENGTH 2048
+#define DEFAULT_KEY_LENGTH 4096
 #define ED25519_KEYLEN 32
 
 #define VIEW_public_keys_type 6
@@ -240,7 +240,11 @@ class keyjob
 	keyjob() {
 		size = DEFAULT_KEY_LENGTH;
 		ktype = keytype::byName("RSA");
+#ifndef OPENSSL_NO_EC
+		ec_nid = NID_secp384r1;
+#else
 		ec_nid = NID_undef;
+#endif
 		slot = slotid();
 	}
 	keyjob(const QString &desc)
@@ -252,11 +256,13 @@ class keyjob
 			return;
 		ktype = keytype::byName(sl[0]);
 		size = DEFAULT_KEY_LENGTH;
-		ec_nid = NID_undef;
-		if (isEC())
-			ec_nid = OBJ_txt2nid(sl[1].toLatin1());
-		else if (!isED25519() && !isPqc())
+		ec_nid = NID_secp384r1;
+		if (isEC()) {
+			if (!sl[1].isEmpty())
+				ec_nid = OBJ_txt2nid(sl[1].toLatin1());
+		} else if (!isED25519() && !isPqc() && !sl[1].isEmpty()) {
 			size = sl[1].toInt();
+		}
 		slot = slotid();
 		ign_openssl_error();
 	}
@@ -348,6 +354,11 @@ class pki_key: public pki_base
 		bool supportsSigning() const;
 		bool requiresNullDigest() const;
 		const EVP_MD *signingDigest(const EVP_MD *md) const;
+		/* Build an EVP_MD_CTX configured for RSA-PSS signing.
+		 * saltlen < 0 means digest length. Throws errorEx on a
+		 * non-RSA key or a salt length that does not fit. */
+		static EVP_MD_CTX *pssSignCtx(EVP_PKEY *key, const EVP_MD *md,
+				int saltlen);
 		QByteArray rawPubKey() const;
 		virtual EVP_PKEY *decryptKey() const = 0;
 		virtual bool isToken();

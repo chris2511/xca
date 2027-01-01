@@ -56,7 +56,8 @@ class pki_x509req : public pki_x509super
 		bool verify() const;
 		pki_key *getPubKey() const;
 		void createReq(pki_key *key, const x509name &dn,
-				const digest &digest, extList el);
+				const digest &digest, extList el,
+				bool usePss = false, int pssSaltLen = -1);
 		void setSubject(const x509name &n);
 		QVariant column_data(const dbheader *hd) const;
 		QVariant getIcon(const dbheader *hd) const;
