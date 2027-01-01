@@ -256,11 +256,13 @@ class keyjob
 			return;
 		ktype = keytype::byName(sl[0]);
 		size = DEFAULT_KEY_LENGTH;
-		ec_nid = NID_undef;
-		if (isEC())
-			ec_nid = OBJ_txt2nid(sl[1].toLatin1());
-		else if (!isED25519() && !isPqc())
+		ec_nid = NID_secp384r1;
+		if (isEC()) {
+			if (!sl[1].isEmpty())
+				ec_nid = OBJ_txt2nid(sl[1].toLatin1());
+		} else if (!isED25519() && !isPqc() && !sl[1].isEmpty()) {
 			size = sl[1].toInt();
+		}
 		slot = slotid();
 		ign_openssl_error();
 	}

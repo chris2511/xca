@@ -785,7 +785,8 @@ bool pki_key::SSH2_compatible() const
 	switch (getKeyType()) {
 #ifndef OPENSSL_NO_EC
 	case EVP_PKEY_EC:
-		return ecParamNid() == NID_X9_62_prime256v1;
+		return ecParamNid() == NID_X9_62_prime256v1 ||
+			ecParamNid() == NID_secp384r1;
 #ifdef EVP_PKEY_ED25519
 	case EVP_PKEY_ED25519:
 #endif

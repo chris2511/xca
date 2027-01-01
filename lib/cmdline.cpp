@@ -386,6 +386,52 @@ int read_cmdline(int argc, char *argv[], bool console_only,
 				cmdline_items->append_item(pki);
 		}
 	}
+	if (!cmd_opts["ssh-export"].isEmpty()) {
+		pki_key *key = lookup_item<pki_key>(cmd_opts["ssh-export"]);
+		if (!key)
+			throw errorEx(QObject::tr("Key '%1' not found")
+					.arg(cmd_opts["ssh-export"]));
+		if (!key->SSH2_compatible())
+			throw errorEx(QObject::tr("Key '%1' is not SSH2 compatible")
+					.arg(key->getIntName()));
+		if (cmd_opts.has("ssh-private")) {
+			pki_evp *privkey = dynamic_cast<pki_evp *>(key);
+			if (!privkey)
+				throw errorEx(QObject::tr(
+					"Key '%1' is not a private key")
+						.arg(key->getIntName()));
+			if (cmd_opts["ssh-file"].isEmpty())
+				throw errorEx(QObject::tr(
+					"Private SSH keys require 'ssh-file'"));
+			/* Console mode opens the database without validating
+			 * the password, so pki_evp::passwd is never seeded
+			 * from --password. Seed it so decrypting the key
+			 * does not prompt interactively. */
+			if (!cmd_opts["password"].isEmpty())
+				pki_evp::passwd =
+					acquire_password(cmd_opts["password"]);
+			XFile f(cmd_opts["ssh-file"]);
+			if (f.open_key())
+				privkey->writeSSH2private(f);
+			else
+				XCA_ERROR(QObject::tr("Failed to write SSH key to '%1'")
+						.arg(cmd_opts["ssh-file"]));
+			f.close();
+		} else if (cmd_opts["ssh-file"].isEmpty()) {
+			XFile f("/dev/stdout");
+			if (f.open(QIODevice::WriteOnly))
+				key->writeSSH2public(f);
+			f.close();
+		} else {
+			XFile f(cmd_opts["ssh-file"]);
+			if (f.open_write())
+				key->writeSSH2public(f);
+			else
+				XCA_ERROR(QObject::tr("Failed to write SSH key to '%1'")
+						.arg(cmd_opts["ssh-file"]));
+			f.close();
+		}
+	}
 
 	BioByteArray bba, bbafile;
 	foreach(pki_base *pki, cmdline_items->get()) {
