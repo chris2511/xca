@@ -90,8 +90,14 @@ typedef struct {
 #ifndef CKM_SHA224
 # define CKM_SHA224 0x240UL
 #endif
-#ifndef CKM_MGF1
-# define CKM_MGF1 0x3d0UL
+/* CK_GENERAL_KEY_DERIVATION_TYPE for MGF1, as required by
+ * CK_RSA_PKCS_PSS_PARAMS.mgfAlg (not a mechanism type) */
+#ifndef CKG_MGF1_SHA1
+# define CKG_MGF1_SHA1 0x1UL
+# define CKG_MGF1_SHA224 0x5UL
+# define CKG_MGF1_SHA256 0x2UL
+# define CKG_MGF1_SHA384 0x3UL
+# define CKG_MGF1_SHA512 0x4UL
 #endif
 
 /* ---------------- keymgmt ---------------- */
@@ -738,7 +744,10 @@ static int rsa_sign_digest(p11sigctx *ctx, unsigned char *sig,
 		}
 		memset(&pss, 0, sizeof pss);
 		pss.hashAlg = h;
-		pss.mgfAlg = CKM_MGF1;
+		pss.mgfAlg = (h == CKM_SHA_1) ? CKG_MGF1_SHA1 :
+			(h == CKM_SHA224) ? CKG_MGF1_SHA224 :
+			(h == CKM_SHA256) ? CKG_MGF1_SHA256 :
+			(h == CKM_SHA384) ? CKG_MGF1_SHA384 : CKG_MGF1_SHA512;
 		if (ctx->saltlen == -1)
 			pss.sLen = (CK_ULONG)dlen;
 		else if (ctx->saltlen == -2)

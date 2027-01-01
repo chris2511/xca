@@ -199,14 +199,15 @@ static int rsa_verify_pss_raw(const BIGNUM *n, const BIGNUM *e,
 		goto out;
 	BN_bn2binpad(m, em, (int)klen);
 	emBits = (klen * 8) - 1;
-	/* maskedDB = em[1 .. klen-dlen-2], H = last dlen bytes */
-	if (klen < (size_t)saltlen + dlen + 2 || em[0] != 0)
+	/* EM = maskedDB || H || 0xbc, maskedDB = DB xor MGF1(H),
+	 * DB = 0x00... 0x01 || salt */
+	if (klen < (size_t)saltlen + dlen + 2 || em[klen - 1] != 0xbc ||
+			(em[0] & 0x80) != 0)
 		goto out;
 	{
-		unsigned char *maskedDB = em + 1;
-		size_t dbLen = klen - dlen - 2;
-		unsigned char *h = em + klen - dlen;
-		unsigned char mHash[64];
+		unsigned char *maskedDB = em;
+		size_t dbLen = klen - dlen - 1;
+		unsigned char *h = em + dbLen;
 		/* MGF1(H, dbLen) */
 		unsigned char *mgf = (unsigned char *)OPENSSL_malloc(dbLen);
 		size_t off = 0;
@@ -236,18 +237,32 @@ static int rsa_verify_pss_raw(const BIGNUM *n, const BIGNUM *e,
 		for (size_t i = 0; i < dbLen; i++)
 			maskedDB[i] ^= mgf[i];
 		OPENSSL_free(mgf);
-		/* mask top bits: maskedDB[0] & 0x7f */
+		/* top bits of DB are zero (one bit for 2048-bit modulus) */
 		maskedDB[0] &= 0x7f;
-		/* find 0x01 separator */
+		/* find 0x01 separator: all bytes before it must be zero */
 		size_t idx = 0;
 		while (idx < dbLen && maskedDB[idx] == 0x00)
 			idx++;
 		if (idx >= dbLen || maskedDB[idx] != 0x01 ||
 				(int)(dbLen - idx - 1) != saltlen)
 			goto out;
-		/* H == digest */
-		ok = memcmp(h, digest, dlen) == 0;
-		(void)mHash;
+		/* H == Hash(0x00 * 8 || mHash || salt) */
+		{
+			unsigned char zeros[8] = { 0 };
+			unsigned char hcheck[64];
+			unsigned int hlen = 0;
+			const unsigned char *salt = maskedDB + idx + 1;
+			EVP_MD_CTX *dc = EVP_MD_CTX_new();
+			int hv = dc != NULL &&
+				EVP_DigestInit_ex(dc, md, NULL) > 0 &&
+				EVP_DigestUpdate(dc, zeros, sizeof zeros) > 0 &&
+				EVP_DigestUpdate(dc, digest, dlen) > 0 &&
+				EVP_DigestUpdate(dc, salt, (size_t)saltlen) > 0 &&
+				EVP_DigestFinal_ex(dc, hcheck, &hlen) > 0;
+			EVP_MD_CTX_free(dc);
+			ok = hv && hlen == dlen &&
+				memcmp(h, hcheck, dlen) == 0;
+		}
 	}
 out:
 	BN_free(s);
@@ -591,10 +606,9 @@ int main()
 			size_t slen = 0;
 			if (EVP_DigestSignInit_ex(sctx, NULL, "SHA256", NULL,
 						NULL, rp, pparams) <= 0) {
-				/* SoftHSM 2.7 rejects every PSS mechanism with
-				 * CKR_ARGUMENTS_BAD: PSS signing is a token
-				 * capability, not a provider one. Skip on such
-				 * tokens instead of failing the whole harness. */
+				/* PSS signing is a token capability, not a
+				 * provider one. Skip on tokens without it
+				 * instead of failing the whole harness. */
 				ERR_clear_error();
 				fprintf(stderr, "RSA PSS: token does not support "
 						"PSS signing, skipping\n");
@@ -602,6 +616,13 @@ int main()
 				goto pss_done;
 			}
 			unsigned char sig[512];
+			if (EVP_DigestSign(sctx, NULL, &slen,
+						(const unsigned char *)"hello pss",
+						strlen("hello pss")) <= 0) {
+				fprintf(stderr, "RSA PSS size query FAILED\n");
+				ERR_print_errors_fp(stderr);
+				return 1;
+			}
 			if (EVP_DigestSign(sctx, sig, &slen,
 						(const unsigned char *)"hello pss",
 						strlen("hello pss")) <= 0) {
