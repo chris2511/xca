@@ -638,6 +638,9 @@ EVP_PKEY *pkcs11::getPrivateKey(EVP_PKEY *pub, CK_OBJECT_HANDLE obj)
 					!OSSL_PARAM_get_BN(OSSL_PARAM_locate_const(todata,
 							OSSL_PKEY_PARAM_RSA_E), &e)) {
 				openssl_error();
+				OSSL_PARAM_free(todata);
+				BN_free(n);
+				BN_free(e);
 				return NULL;
 			}
 			OSSL_PARAM_free(todata);
