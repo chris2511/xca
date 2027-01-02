@@ -1,7 +1,9 @@
 
-list(APPEND srcs PwDialogMock.h importPEM.cpp main.cpp main.h
+list(APPEND srcs
+	PwDialogMock.h importPEM.cpp main.cpp main.h
 	newKey.cpp pem.cpp export.cpp renewal.cpp validity.cpp mlkem.cpp
-	compare.cpp)
+	compare.cpp test_token.cpp
+)
 
 list(TRANSFORM srcs PREPEND ${PROJECT_SOURCE_DIR}/test/)
 

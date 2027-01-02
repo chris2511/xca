@@ -15,6 +15,7 @@
 #include "XcaWarning.h"
 #include <QAbstractItemView>
 #include <QMenu>
+#include <QSharedPointer>
 
 void KeyTreeView::fillContextMenu(QMenu *menu, QMenu *subExport,
 			const QModelIndex &index, QModelIndexList indexes)
@@ -151,7 +152,9 @@ void KeyTreeView::toToken()
 		if (!p11.selectToken(&slot, mainwin))
 			return;
 		card = new pki_scard(key->getIntName());
-		card->store_token(slot, key->decryptKey());
+		QSharedPointer<EVP_PKEY> priv(key->decryptKey(), EVP_PKEY_free);
+		card->store_token(slot, priv.data());
+		priv.clear();
 		card->pkiSource = key->pkiSource;
 		QString msg = tr("Shall the original key '%1' be replaced by the key on the token?\nThis will delete the key '%1' and make it unexportable").
 			arg(key->getIntName());

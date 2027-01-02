@@ -150,7 +150,7 @@ void KeyDetail::setKey(pki_key *key, bool import)
 			tlPubEx->setText(tr("Algorithm"));
 			tlPrivEx->setText(tr("Private key"));
 			keyPubEx->setText(key->getTypeString());
-			keyModulus->setText(pub.toHex());
+			keyModulus->setText(toHexBlock(pub));
 			break;
 		}
 	}

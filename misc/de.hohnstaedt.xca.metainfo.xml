@@ -5,6 +5,15 @@
     <summary>X Certificate and Key management</summary>
     <metadata_license>CC0-1.0</metadata_license>
     <project_license>BSD-3-Clause</project_license>
+    <developer id="de.hohnstaedt.christian">
+        <name>Christian Hohnstädt</name>
+    </developer>
+    <url type="homepage">https://www.hohnstaedt.de/xca/</url>
+    <url type="bugtracker">https://github.com/chris2511/xca/issues</url>
+    <url type="vcs-browser">https://github.com/chris2511/xca</url>
+    <url type="help">https://www.hohnstaedt.de/xca/index.php/documentation/manual</url>
+    <launchable type="desktop-id">de.hohnstaedt.xca.desktop</launchable>
+    <content_rating type="oars-1.1"/>
     <provides>
         <id>io.github.chris2511.xca</id>
         <binary>xca</binary>
@@ -12,30 +21,34 @@
     <replaces>
         <id>io.github.chris2511.xca</id>
     </replaces>
-    <launchable type="desktop-id">de.hohnstaedt.xca.desktop</launchable>
     <description>
         <p>
             XCA is intended for creating and managing X.509 certificates, certificate requests, RSA, DSA and EC private keys, Smartcards and CRLs.
             Everything that is needed for a CA is implemented.
             All CAs can sign sub-CAs recursively. These certificate chains are shown clearly.
-            For an easy company-wide use there are customiseable templates that can be used for certificate or request generation.
+            For easy company-wide use, there are customisable templates that can be used for certificate or request generation.
         </p>
         <p>Features:</p>
         <ul>
             <li>Start your own PKI and create all kinds of private keys, certificates, requests or CRLs</li>
             <li>Import and export them in any format like PEM, DER, PKCS#7, PKCS#12</li>
-            <li>Use them for your IPsec, OpenVPN, TLS or any other certificate based setup</li>
+            <li>Use them for your IPsec, OpenVPN, TLS or any other certificate-based setup</li>
             <li>Manage your Smart-Cards via PKCS#11 interface</li>
-            <li>Export certificates and requests as OpenSSL config file</li>
+            <li>Export certificates and requests as an OpenSSL config file</li>
             <li>Create Subject- and/or Extension- templates to ease issuing similar certs</li>
             <li>Convert existing certificates or requests to templates</li>
             <li>Get the broad support of x509v3 extensions as flexible as OpenSSL but user friendlier</li>
             <li>Adapt the columns to have your important information at a glance</li>
         </ul>
     </description>
-    <developer id="de.hohnstaedt.christian">
-        <name>Christian Hohnstädt</name>
-    </developer>
+    <screenshots>
+        <screenshot type="default">
+            <image>https://www.hohnstaedt.de/xca/images/screenshots/XCA-Screenshot-certs.png</image>
+        </screenshot>
+        <screenshot>
+            <image>https://www.hohnstaedt.de/xca/images/screenshots/XCA-Screenshot-keygen.png</image>
+        </screenshot>
+    </screenshots>
     <releases>
         <release date="2025-03-28" version="2.9.0" />
         <release date="2024-10-13" version="2.8.0" />
@@ -46,16 +59,4 @@
         <release date="2020-04-29" version="2.3.0" />
         <release date="2020-01-30" version="2.2.1" />
     </releases>
-    <screenshots>
-        <screenshot type="default">
-            <image>https://www.hohnstaedt.de/xca/images/screenshots/XCA-Screenshot-certs.png</image>
-        </screenshot>
-        <screenshot>
-            <image>https://www.hohnstaedt.de/xca/images/screenshots/XCA-Screenshot-keygen.png</image>
-        </screenshot>
-    </screenshots>
-    <content_rating type="oars-1.1"/>
-    <url type="homepage">https://www.hohnstaedt.de/xca/</url>
-    <url type="bugtracker">https://github.com/chris2511/xca/issues</url>
-    <url type="help">https://www.hohnstaedt.de/xca/index.php/documentation/manual</url>
 </component>
