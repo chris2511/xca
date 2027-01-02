@@ -21,6 +21,7 @@
 #include <QRegularExpressionValidator>
 #include <QMap>
 #include <QPair>
+#include <memory>
 
 #include "XcaWarning.h"
 #include "NewKey.h"
@@ -925,6 +926,11 @@ void NewX509::setupTmpCtx()
 	}
 	if (key)
 		ctx_cert->setPubKey(key);
+	else if (req) {
+		std::unique_ptr<pki_key> publicKey(req->getPubKey());
+		if (publicKey)
+			ctx_cert->setPubKey(publicKey.get());
+	}
 	// Step 2 - select Signing
 	if (foreignSignRB->isChecked()) {
 		signcert = getSelectedSigner();
