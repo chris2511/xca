@@ -283,7 +283,7 @@ int arguments::parse(int argc, char *argv[])
 			/* No database given, but here is an xdb file
 			 * Try to be clever.
 			 */
-https://github.com/chris2511/xca/pull/715			found_options["database"] = file;
+			found_options["database"] = file;
 		} else {
 			files << file;
 		}
