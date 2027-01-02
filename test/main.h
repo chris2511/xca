@@ -45,6 +45,8 @@ class test_main: public QObject
 	void compareKeys();
 	void tokenOperation_data();
 	void tokenOperation();
+	void certificatePreview_data();
+	void certificatePreview();
 
   public:
 	template <class T> static T *findWindow(const QString &name)
