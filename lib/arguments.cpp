@@ -66,6 +66,8 @@ const QList<arg_option> arguments::opts = {
 		"Print a synopsis of provided files."),
 	arg_option("reason", "reason", required_argument, false, true,
 		"Revocation reason of 'revoke', one of: Unspecified, Key Compromise, CA Compromise, Affiliation Changed, Superseded, Cessation Of Operation, Certificate Hold, Remove From CRL, Privilege Withdrawn, AA Compromise."),
+	arg_option("remove", NULL, no_argument, true, false,
+		"Remove selected item from database."),
 	arg_option("revoke", "cert-identifier", required_argument, true, true,
 		"Revoke the certificate identified by name or id. Use the 'reason' option to set the revocation reason."),
 	arg_option("select", "id-list", required_argument, true, true,
